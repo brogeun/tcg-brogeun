@@ -155,3 +155,14 @@ test('real split baseline loader rejects missing parts, stale counts and escapin
     assert.throws(()=>loadBaseline(file),/ENOENT/);
   } finally {fs.rmSync(root,{recursive:true,force:true});}
 });
+test('reviewed market bindings remain attached to the exact official printing',()=>{
+  const {baseline,documents,io}=fixture();
+  const box=baseline.boxes[0];
+  box.setIds[0].marketBindings=[['one','71']];
+  const cards=documents['data/tcg-card-info/nikke/0123456789abcdef.json'].cards;
+  Object.assign(cards[0],{snkrdunkId:'71',snkrProduct:{id:'71'}});
+  checkSnapshot(baseline,io);
+  Object.assign(cards[1],cards[0],{id:'two'});
+  delete cards[0].snkrdunkId;
+  assert.throws(()=>checkSnapshot(baseline,io),/missing reviewed market binding/);
+});

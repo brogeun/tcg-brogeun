@@ -70,6 +70,7 @@ function checkSnapshot(baseline, io) {
       sourceCoverUpdates.push({id:saved.id,sourceGame:saved.sourceGame,previous:saved.image,current:current.image});
     }
     assert(current.cardCount >= saved.minCards, saved.id + ': inventory shrank');
+    if (saved.marketCardIds) hasAll(new Set(current.marketCardIds || []), saved.marketCardIds, saved.id + ' market supplements');
     localCover(current.image, saved.id);
     const sets = indexed(game.sets || [], s => s.id, saved.game + ' set');
     for (const expected of saved.setIds) {
@@ -83,6 +84,14 @@ function checkSnapshot(baseline, io) {
       assert.equal(doc.game, saved.game, expected.id + ': file game changed');
       assert.equal(doc.set.id, expected.id, expected.id + ': file set changed');
       assert(Array.isArray(doc.cards) && doc.cards.length >= expected.minCards, expected.id + ': printed inventory file shrank');
+      if (expected.marketBindings) {
+        const cards = indexed(doc.cards, card => card.id, expected.id + ' official printing');
+        for (const [printingId, marketId] of expected.marketBindings) {
+          const card = cards.get(printingId);
+          assert(card && card.snkrdunkId === marketId && card.snkrProduct?.id === marketId,
+            expected.id + ': missing reviewed market binding ' + printingId + ' / ' + marketId);
+        }
+      }
       linkedFiles++;
     }
   }

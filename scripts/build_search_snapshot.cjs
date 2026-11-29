@@ -157,6 +157,16 @@ async function compileSnapshot(root, {onJapaneseRows} = {}) {
     if (!out.id || !out.name || !out.displayName) throw new Error('Incomplete search identity: ' + out.id);
     projected.set(out.id, out);
   }
+  // Reviewed auction references have their own detail page and no live asking price.
+  const referenceFile = 'data/reviewed-sale-search.json';
+  if (fs.existsSync(path.join(root, referenceFile))) {
+    state.requested.add(referenceFile);
+    const references = JSON.parse(fs.readFileSync(path.join(root, referenceFile), 'utf8'));
+    for (const row of references) {
+      if (projected.has(row.id)) throw new Error('Duplicate reviewed sale ID: ' + row.id);
+      projected.set(row.id, row);
+    }
+  }
   const aliases = JSON.parse(JSON.stringify(state.run('_SEARCH_ALIASES || {}', 'search-aliases.js')));
   const rows = [...projected.values()].map(row => FIELDS.map(field => row[field] ?? null));
   const identity = rows.map(row => row[0]).join('\n');

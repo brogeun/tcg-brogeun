@@ -202,6 +202,11 @@
         if(queryText&&(text.includes(queryText)||queryWords.length>0&&queryWords.every(word=>text.includes(word)))&&(category==='all'||c.kind===category))unique.set(c.id,c);
       });
       }
+      // The English set catalog does not yet include Delta Reign.
+      const rayquazaTerms='메가레쿠쟈 레쿠자 레쿠쟈 메가레쿠자 mega rayquaza ex mhr psa 10 delta reign 141/103';
+      if(language==='en' && category!=='box' && q.toLowerCase().split(/\s+/).every(term=>rayquazaTerms.includes(term))){
+        unique.set('EN-DLR-141-PSA10',{id:'EN-DLR-141-PSA10',kind:'card',marketReport:true});
+      }
       const plan=language==='ja' ? window.JapaneseCatalog?.prepareQuery?.(q) : null;
       const matched=plan?.type ? [...unique.values()].filter(c=>JapaneseCatalog.acceptsQuery(c,plan)) : [...unique.values()];
       const results=(!japanese&&language==='ja'&&window.PromoSearch ? PromoSearch.filterCodeQuery(matched,q) : matched);
@@ -210,6 +215,7 @@
       count.textContent=total ? total+'개 결과 · '+(first+1)+'–'+Math.min(visible,total)+' 표시' : '';
       list.innerHTML=shown.length ? shown.map(c=>{
         const safe=escapeHtml;
+        if(c.marketReport)return '<a class="gs-row" data-kind="card" href="/assets/rayquaza-mhr.html"><img class="gs-thumb" alt="" src="https://assets.pokemon.com/static-assets/content-assets/cms2/img/cards/web/ME06/ME06_EN_141.png"><div><div class="gs-name">메가레쿠쟈 ex · PSA 10</div><div class="gs-meta">영판 · Delta Reign · 141/103</div></div><span class="gs-price">접수 전후 시세</span></a>';
         if(c.language==='en') {
           const image=c.kind==='card' ? '<span class="gs-thumb gs-en-art">'+EnglishCatalog.art(c)+'</span>' : (/^https:\/\//.test(c.thumbnailUrl||'') ? '<img class="gs-thumb" loading="lazy" '+imageAttributes(c.thumbnailUrl)+' alt="">' : '<span class="gs-thumb"></span>');
           return '<a class="gs-row" data-id="'+safe(c.id)+'" data-language="en" data-kind="'+c.kind+'" href="'+safe(EnglishSearch.href(c))+'">'+image+'<div style="min-width:0"><div class="gs-name" title="'+safe(c.displayName+' / '+c.name)+'">'+safe(c.name)+'</div><div class="gs-meta">영판 · '+(c.kind==='box'?'박스 · 수록 목록':safe(c.number))+' · '+safe(c.setName)+'</div></div><span class="gs-price">'+(c.kind==='box'?'수록 카드':'상세 보기')+'</span></a>';

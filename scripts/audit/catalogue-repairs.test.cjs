@@ -53,7 +53,7 @@ test('OP17 contains all eight numberless designs once and retains all 169 offici
 test('DON identity never borrows another design, finish or English product price',()=>{
   const resolver=match.createResolver(products);
   for(const card of manifest.onepieceDon){
-    const target={...card,brand:'onepiece',boxCode:'OP17',language:'ja'};
+    const target={...card,brand:'onepiece',boxCode:card.setCode,language:'ja'};
     assert.equal(resolver(target).id,card.productId,card.fullId);
     assert.equal(resolver(target).status,'matched');
     for(const other of manifest.onepieceDon.filter(row=>row.fullId!==card.fullId))assert(!match.sameIdentity(target,products.find(p=>p.id===other.productId)));
@@ -68,7 +68,7 @@ test('reviewed DON metadata preserves current quotes and never reassigns product
   const original={...metadata.find(p=>String(p.id)==='871082'),minPrice:999,currency:'USD',priceCheckedAt:'2026-10-29T01:00:00Z',listingCount:20};
   const saved=JSON.stringify(original),updated=repairs.products([original]).find(p=>p.id==='871082');
   assert.equal(updated.minPrice,999);assert.equal(updated.currency,'USD');assert.equal(updated.priceCheckedAt,original.priceCheckedAt);assert.equal(updated.listingCount,20);assert.equal(JSON.stringify(original),saved);
-  const absent=repairs.products([]);assert.equal(absent.length,8+manifest.onepieceReprints.length);assert(absent.every(p=>p.minPrice===null));
+  const absent=repairs.products([]);assert.equal(absent.length,manifest.onepieceDon.length+manifest.onepieceReprints.length+manifest.supplementalMarketProducts.length);assert(absent.every(p=>p.minPrice===null));
   const conflict={...original,brand:'pokemon'};assert.equal(repairs.products([conflict]).find(p=>p.id==='871082'),conflict);
   const unrelated={id:'1',brand:'onepiece',kind:'card',productNumber:'OP17-001'};assert.equal(repairs.products([unrelated])[0],unrelated);
 });

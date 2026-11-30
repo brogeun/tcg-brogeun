@@ -49,6 +49,9 @@
     }
     return {...source,cards,cardCount:cards.length};
   }
+  function donProductNumber(card){
+    return 'OPC-TCG-'+card.setCode.replace(/^OP/, 'OP-')+'-DON';
+  }
   function products(source){
     if(!data)return source;
     const reviewed=new Map(data.onepieceDon.map(card=>[card.productId,card]));
@@ -58,17 +61,18 @@
       thumbnailUrl:card.image,
       // Source titles call the Rocks Diamond "Gold Text". Search the reviewed
       // finish, so an explicit Gold query cannot select the Diamond printing.
-      nameLower:[card.name,card.nameKo,String(card.marketName||'').replace(/\b(?:Gold\s+Text|Super\s+Parallel)\b/gi,''),card.setCode,'OP-17','돈 돈카드 don ドン',card.versionLabel,card.searchAliases].join(' ').toLowerCase()});
+      nameLower:[card.name,card.nameKo,String(card.marketName||'').replace(/\b(?:Gold\s+Text|Super\s+Parallel)\b/gi,''),card.setCode,card.setCode.replace(/^OP/, 'OP-'),'돈 돈카드 don ドン',card.versionLabel,card.searchAliases].join(' ').toLowerCase()});
     const rows=source.map(product=>{
-      if(product.brand!=='onepiece'||product.kind!=='card'||!/^opc-tcg-op-17-don$/i.test(product.productNumber||''))return product;
+      if(product.brand!=='onepiece'||product.kind!=='card'||!/^opc-tcg-op-\d+-don$/i.test(product.productNumber||''))return product;
       const card=reviewed.get(String(product.id));
       if(!card)return data.englishDonProductIds.includes(String(product.id))?{...product,language:'en'}:product;
+      if(upper(product.productNumber)!==donProductNumber(card))return product;
       found.add(String(product.id));
       return decorate(product,card);
     });
     for(const card of data.onepieceDon){
       if(found.has(card.productId)||source.some(product=>String(product.id)===card.productId))continue;
-      const product={id:card.productId,brand:'onepiece',kind:'card',name:card.marketName,productNumber:'OPC-TCG-OP-17-DON',
+      const product={id:card.productId,brand:'onepiece',kind:'card',name:card.marketName,productNumber:donProductNumber(card),
         minPrice:null,currency:'JPY',listingCount:0};
       rows.push(decorate(product,card));
     }
@@ -87,6 +91,9 @@
     for(const card of reprints.values())if(!result.some(p=>String(p.id)===String(card.productId)))result.push(decorateReprint({
       id:String(card.productId),brand:'onepiece',kind:'card',name:card.marketName,productNumber:card.marketProductNumber,
       minPrice:null,currency:'JPY',listingCount:0},card));
+    for(const product of data.supplementalMarketProducts||[]){
+      if(!result.some(row=>String(row.id)===product.id))result.push({...product,nameLower:[product.name,product.productNumber].join(' ').toLowerCase(),minPrice:null,currency:'JPY'});
+    }
     return result;
   }
   async function liveQuote(id){

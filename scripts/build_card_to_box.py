@@ -48,6 +48,7 @@ BOX_LABELS = {
     'OP15': 'OP-15 神の島の冒険',
     'OP16': 'OP-16 決戦の刻',
     'OP17': 'OP-17 世界最強の戦士',
+    'OP18': 'OP-18 신의 지배',
     'EB01': 'EB-01 メモリアルコレクション',
     'EB02': 'EB-02 Anime 25th Collection',
     'EB03': 'EB-03 ONE PIECE Heroines edition',
@@ -138,13 +139,15 @@ def main():
             full = c.get('fullId', '')
             card_set = c.get('setCode', code)
             # 박스 카드는 그 박스 코드와 같은 카드만 (재록 X)
-            if card_set.upper() != code.upper() and not (code == 'EB05' and c.get('marketSource') == 'snkrdunk'):
+            if code != 'OP18' and card_set.upper() != code.upper() and not (code == 'EB05' and c.get('marketSource') == 'snkrdunk'):
                 continue
             base = c.get('baseNumber') or ''
             variant = full.split('_')[1].lower() if '_' in full else ''
 
             snk_id = (str(c['marketProductId']) if code == 'EB05' and c.get('marketSource') == 'snkrdunk' and str(c.get('marketProductId', '')).isdigit()
                       else find_match(card_set, base, variant))
+            if code == 'OP18':
+                snk_id = c.get('productId') if c.get('cardType') == 'DON' else overrides.get(full.upper())
             if not snk_id:
                 continue
             matched_cards += 1

@@ -70,6 +70,7 @@
     if(!ready){
       const pending=Promise.all([json('/data/english-catalog.json'),json('/data/english-card-names-ko.json')]).then(([data,ko])=>{
         if(data.schemaVersion!==1||!Array.isArray(data.sets)||ko.schemaVersion!==1||!ko.names||typeof ko.names!=='object'||Array.isArray(ko.names))throw Error('Invalid English catalog');
+        if(!data.sets.some(set=>set.code==='EN-DLR'))data.sets.unshift({"code":"EN-DLR","name":"Delta Reign","language":"en","brand":"pokemon","displayCode":"DLR","cardCount":141,"release":"2026.11.06"});
         catalog=data;names=ko.names;return data;
       }).catch(error=>{if(ready===pending)ready=null;throw error;});
       ready=pending;
@@ -77,6 +78,9 @@
     return ready;
   }
   function art(card,detail=false){
+    if(/^me06-\d{3}$/.test(card.sourceId||'') && card.sourceId==='me06-'+card.officialNumber){
+      return '<img src="https://assets.tcgdex.net/en/me/me06/'+card.officialNumber+'/high.webp" style="max-width:100%;max-height:100%;object-fit:contain" alt="'+esc(name(card))+'">';
+    }
     const s=card.sprite;
     if(!/^images\/pokemon-en-sheets\/[A-Za-z0-9-]+\.webp$/.test(card.image||'')||!s||![s.col,s.row,s.cols,s.rows].every(Number.isInteger)||s.col<0||s.row<0||s.col>=s.cols||s.row>=s.rows)return '<span class="enc-no-art">이미지 없음</span>';
     return `<span class="enc-art ${detail?'enc-art-detail':''}" role="img" aria-label="${esc(name(card))}"><img src="/${esc(card.image)}" alt="" loading="lazy" style="width:${s.cols*100}%;height:${s.rows*100}%;left:${-s.col*100}%;top:${-s.row*100}%" onerror="this.hidden=true;this.parentElement.setAttribute('aria-label','이미지 로딩 실패')"></span>`;

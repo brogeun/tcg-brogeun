@@ -29,7 +29,13 @@ class KreamPromosTests(unittest.TestCase):
         self.assertNotIn('937107',IDS)
         self.assertTrue(all(not daily_path(p) for p in KOREAN_PROMO_FILES))
         ex=unpack_history(json.loads((root/'data/korean-promos/934334.json').read_bytes()))
-        self.assertTrue(all(not r['option'].startswith('Ungraded') for r in ex['rows']))
+        # The owner history first showed an ungraded Jeju ex pack on December 4.
+        # Compare every ungraded row so missing, duplicate, or unexpected trades fail.
+        ungraded = [
+            (row['date'], row['option'], row['price_krw'], row['express_shipping'])
+            for row in ex['rows'] if row['option'].startswith('Ungraded')
+        ]
+        self.assertEqual(ungraded, [('2026-12-04', 'Ungraded A (Pack Ver.)', 50000, False)])
         ditto=json.loads((root/'data/korean-promos/508949.json').read_bytes())
         self.assertIn('ONE SIZE',ditto['counts_by_exact_option'])
 

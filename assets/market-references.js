@@ -74,8 +74,24 @@
   }
   async function usSet(code){const manifest=await json('/data/us-market.json');const set=manifest.sets?.find(item=>item.code===code);if(!set)return {manifest,set:null,data:null};const data=await json(set.file||`/data/us-market/${code}.json`);if(data.setCode!==code)throw Error('Wrong set');return {manifest,set,data};}
   async function mountEnglishCard(element,options){
-    if(!element)return;element.innerHTML='<p class="mr-meta">미국 시장 참고가를 확인하는 중이에요.</p>';
-    try{const {manifest,set,data}=await usSet(options.setCode);if(!element.isConnected)return;const card=data?.cards?.[String(options.sourceId)];element.innerHTML=`<h2>미국 시장 참고가</h2><div class="mr-source-note"><strong>TCGplayer · 미감정 카드</strong>판본별 Market Price와 판매 호가입니다. 위 PSA10 가격과 별도로 살펴보세요.</div>${card?usItem(card,set,data.sourceAsOf||manifest.sourceAsOf):'<p class="mr-meta">이 카드에 연결된 미국 시장 가격이 아직 없습니다.</p>'}`;}catch{if(element.isConnected)element.innerHTML='<h2>미국 시장 참고가</h2><p class="mr-meta">지금은 가격을 불러올 수 없습니다. 잠시 후 다시 확인해 주세요.</p>';}
+    if(!element)return;
+    try{
+      const {manifest,set,data}=await usSet(options.setCode);
+      if(!element.isConnected)return;
+      const card=data?.cards?.[String(options.sourceId)];
+      const prices=Object.entries(card?.printings||{})
+        .filter(([,price])=>price?.currency==='USD'&&price.priceKind==='market_estimate')
+        .map(([printing,price])=>[printing,amount(price.marketPrice,'USD')])
+        .filter(([,price])=>price!=='—');
+      if(!prices.length)return;
+      const variants=prices.map(([printing,price])=>prices.length===1?price:`<small>${esc(printingNames[printing]?.split(' · ')[0]||printing)}</small> ${price}`);
+      const asOf=timestamp(sourceTime(card,data.sourceAsOf||manifest.sourceAsOf));
+      const note=`가격 기준 ${asOf} · USD${set.status==='stale'?' · 갱신 지연':''}`;
+      const source=link(card.sourceUrl,'TCGplayer 참고가',['tcgplayer.com'])||'TCGplayer 참고가';
+      element.innerHTML=`${variants.join('<br>')}<br><small title="${esc(note)}">${source}</small>`;
+    }catch{
+      // The tile remains unpriced if the reference is unavailable.
+    }
   }
   async function mountEnglishSet(element,options){
     if(!element)return;

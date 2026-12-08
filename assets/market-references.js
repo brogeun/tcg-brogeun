@@ -80,13 +80,14 @@
       if(!element.isConnected)return;
       const card=data?.cards?.[String(options.sourceId)];
       const prices=Object.entries(card?.printings||{})
-        .filter(([,price])=>price?.currency==='USD'&&price.priceKind==='market_estimate')
-        .map(([printing,price])=>[printing,amount(price.marketPrice,'USD')])
-        .filter(([,price])=>price!=='—');
+        .filter(([,price])=>price?.currency==='USD'&&price.priceKind==='market_estimate'&&Number.isFinite(price.marketPrice)&&price.marketPrice>0);
       if(!prices.length)return;
-      const variants=prices.map(([printing,price])=>prices.length===1?price:`<small>${esc(printingNames[printing]?.split(' · ')[0]||printing)}</small> ${price}`);
+      const fx=window.TCGFX,state=fx?.getState?.();
+      const wonPrices=state?.available?prices.map(([printing,price])=>[printing,amount(fx.convert(price.marketPrice,'USD'),'KRW')]).filter(([,price])=>price!=='—'):[];
+      if(!wonPrices.length){element.textContent='환율 확인 중';return;}
+      const variants=wonPrices.map(([printing,price])=>wonPrices.length===1?price:`<small>${esc(printingNames[printing]?.split(' · ')[0]||printing)}</small> ${price}`);
       const asOf=timestamp(sourceTime(card,data.sourceAsOf||manifest.sourceAsOf));
-      const note=`가격 기준 ${asOf} · USD${set.status==='stale'?' · 갱신 지연':''}`;
+      const note=`가격 기준 ${asOf} · 원화 환산 · 환율 기준 ${state.date}${set.status==='stale'?' · 갱신 지연':''}`;
       const source=link(card.sourceUrl,'TCGplayer 참고가',['tcgplayer.com'])||'TCGplayer 참고가';
       element.innerHTML=`${variants.join('<br>')}<br><small title="${esc(note)}">${source}</small>`;
     }catch{

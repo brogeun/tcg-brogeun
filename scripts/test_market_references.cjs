@@ -6,9 +6,9 @@ const path=require('node:path');
 const vm=require('node:vm');
 const ROOT=path.resolve(__dirname,'..');
 const read=name=>JSON.parse(fs.readFileSync(path.join(ROOT,name),'utf8'));
-function runtime(extraFiles=new Map()){
+function runtime(extraFiles=new Map(),fx){
   const requests=[];
-  const context={window:{},document:{readyState:'complete',getElementById:()=>null},Intl,URL,Map,Set,Date,console,
+  const context={window:{TCGFX:fx},document:{readyState:'complete',getElementById:()=>null},Intl,URL,Map,Set,Date,console,
     fetch:async url=>{requests.push(url);try{const pathname=url.split('?')[0];return {ok:true,json:async()=>extraFiles.has(pathname)?(typeof extraFiles.get(pathname)==='function'?extraFiles.get(pathname)():extraFiles.get(pathname)):read(pathname.replace(/^\//,''))};}catch{return {ok:false};}}};
   vm.runInNewContext(fs.readFileSync(path.join(ROOT,'assets/market-references.js'),'utf8'),context);
   return {api:context.window.MarketReferences,requests};
@@ -158,7 +158,36 @@ test('current Mercari references render actual URLs and respect recorded eligibi
   const {api}=runtime(),data=read('data/mercari-references.json');assert.ok(Array.isArray(data.references));for(const row of data.references){const html=api.mercariItem(row,data.updatedAt);assert.match(html,/메루카리 원문/);if(!row.valuationEligible)assert.match(html,/자동 평가액 제외/);if(row.saleStatus==='unknown')assert.match(html,/판매 상태 미확인/);}
 });
 test('current US matched card mounts lazily from only manifest plus its shard',async()=>{
-  const manifest=read('data/us-market.json'),set=manifest.sets.find(row=>row.code==='EN-TCG11149');assert.ok(set,'The English Sword & Shield promo set must be present');const shard=read((set.file||`/data/us-market/${set.code}.json`).slice(1)),[sourceId,card]=Object.entries(shard.cards).find(([,entry])=>entry.number==='SWSH177');assert.ok(card);const {api,requests}=runtime(),element={isConnected:true,innerHTML:'—'};await api.mountEnglishCard(element,{setCode:set.code,sourceId});assert.equal(requests.length,2);assert.match(element.innerHTML,/TCGplayer 참고가/);assert.ok(element.innerHTML.includes(api.amount(card.printings.Holofoil.marketPrice,'USD')));assert.doesNotMatch(element.innerHTML,/미국 시장 참고가|최저 호가/);assert.ok(element.innerHTML.includes(card.sourceUrl.replace(/&/g,'&amp;')));
+  const manifest=read('data/us-market.json');
+  const set=manifest.sets.find(row=>row.code==='EN-TCG11149');
+  assert.ok(set,'The English Sword & Shield promo set must be present');
+  const shard=read((set.file||`/data/us-market/${set.code}.json`).slice(1));
+  const [sourceId,card]=Object.entries(shard.cards).find(([,entry])=>entry.number==='SWSH177');
+  const snapshot=read('data/fx-rates.json');
+  const fx={getState:()=>({available:true,date:snapshot.asOf}),convert(value,currency){
+    assert.equal(currency,'USD');
+    return Math.floor(value*snapshot.rates.USD);
+  }};
+  const {api,requests}=runtime(new Map(),fx);
+  const element={isConnected:true,innerHTML:'—'};
+  await api.mountEnglishCard(element,{setCode:set.code,sourceId});
+  assert.equal(requests.length,2);
+  assert.match(element.innerHTML,/TCGplayer 참고가/);
+  const expected=Math.floor(card.printings.Holofoil.marketPrice*snapshot.rates.USD);
+  assert.ok(element.innerHTML.startsWith(`₩${expected.toLocaleString('ko-KR')}`));
+  assert.ok(element.innerHTML.includes(`환율 기준 ${snapshot.asOf}`));
+  assert.doesNotMatch(element.innerHTML,/\$[\d,.]+|미국 시장 참고가|최저 호가/);
+  assert.ok(element.innerHTML.includes(card.sourceUrl.replace(/&/g,'&amp;')));
+});
+test('single-card price waits for the confirmed exchange rate',async()=>{
+  const set=read('data/us-market.json').sets.find(row=>row.code==='EN-TCG11149');
+  const shard=read((set.file||`/data/us-market/${set.code}.json`).slice(1));
+  const [sourceId]=Object.entries(shard.cards).find(([,entry])=>entry.number==='SWSH177');
+  const fx={getState:()=>({available:false}),convert(){assert.fail('Do not use the fallback rate');}};
+  const {api}=runtime(new Map(),fx);
+  const element={isConnected:true,textContent:'—'};
+  await api.mountEnglishCard(element,{setCode:set.code,sourceId});
+  assert.equal(element.textContent,'환율 확인 중');
 });
 test('current US missing source ID shows no price instead of a fabricated default printing',async()=>{
   const set=read('data/us-market.json').sets[0];const {api}=runtime(),element={isConnected:true,innerHTML:'—'};await api.mountEnglishCard(element,{setCode:set.code,sourceId:'not-an-existing-source-id'});assert.equal(element.innerHTML,'—');

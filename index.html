@@ -6071,7 +6071,13 @@ document.addEventListener('click', async (e) => {
 
 // ESC 키로 슬라이드 닫기
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && document.getElementById('slidePanel')?.classList.contains('show') && !document.querySelector('#anyModal.open') && !backFromSetView()) {
+  if (e.key !== 'Escape') return;
+  if (window.backFromSetView?.()) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    return;
+  }
+  if (document.getElementById('slidePanel')?.classList.contains('show') && !document.querySelector('#anyModal.open')) {
     closeSlidePanel();
   }
 });
@@ -10359,7 +10365,7 @@ function closeAnyModal() {
     modal._loginOpener = null;
   }
 }
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !window.backFromSetView?.()) closeAnyModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAnyModal(); });
 
 /* ────────────────────────────────────
    9. 인증 (Magic Link) + 포트폴리오 / 관심 추가

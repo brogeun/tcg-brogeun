@@ -18,12 +18,17 @@ def build(entry, output):
     existing = output/'data/english-sets'/f"{entry['code']}.json"
     if existing.exists():
         prior = json.loads(existing.read_text(encoding='utf-8'))
-        prices = {c['sourceId']: c.get('psa10') for c in prior['cards']}
+        prior_cards = {c['sourceId']: c for c in prior['cards']}
         for card in cards:
-            p = prices.get(card['sourceId'])
+            previous = prior_cards.get(card['sourceId'], {})
+            p = previous.get('psa10')
             old = card.get('psa10')
             if p and (not old or datetime.fromisoformat(p['fetchedAt'].replace('Z','+00:00')) >= datetime.fromisoformat(old['fetchedAt'].replace('Z','+00:00'))):
                 card['psa10'] = p
+            if previous.get('number') == card['number'] and previous.get('name') == card['name']:
+                for key in ('gradePrices', 'completedSales'):
+                    if key in previous:
+                        card[key] = previous[key]
         for key in ('priceStatus', 'priceCoverage', 'priceFetchedAt'):
             if key in prior: data[key] = prior[key]
     for start in range(0, len(cards), COLS*ROWS):

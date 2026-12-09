@@ -6,7 +6,7 @@
   const local = (file, version) => '/assets/' + file + '?v=' + version;
   const assets = {
     referencesStyle: {href:local('market-references.css','20261113-hubperf1')},
-    references: {src:local('market-references.js','20261113-hubperf1'),ready:()=>typeof root.MarketReferences?.mountEnglishCard==='function'},
+    references: {src:local('market-references.js','20261210-sales'),ready:()=>typeof root.MarketReferences?.mountEnglishCard==='function'},
     portfolioStyle: {href:local('portfolio-screen.css','20261113-hubperf1')},
     portfolio: {src:local('portfolio-screen.js','20261113-hubperf1'),ready:()=>typeof root.PortfolioScreen?.holdings==='function'&&typeof root.PortfolioScreen?.status==='function'&&!!document.getElementById('pfxStatus')},
     centeringStyle: {href:local('centering-tool.css','20261025-grade-range-v1')},
@@ -17,7 +17,7 @@
     quillStyle: {href:'https://cdn.jsdelivr.net/npm/quill@2.0.2/dist/quill.snow.css'},
     sortable: {src:'https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js',ready:()=>typeof root.Sortable?.create==='function'},
     admin: {src:local('admin-editor.js','20260907-admin2'),ready:()=>typeof root.AdminEditorUI?.enter==='function'},
-    englishStyle: {href:local('english-catalog.css','20261104-vintage-sets2')},
+    englishStyle: {href:local('english-catalog.css','20261210-sales')},
     chineseStyle: {href:local('chinese-catalog.css','20261012-cn-release1')},
     riftboundStyle: {href:local('riftbound-catalog.css','20260909-rb1')},
     chiikawaStyle: {href:local('chiikawa-catalog.css','38b07b90dbdf')},
@@ -25,7 +25,7 @@
     collectionsStyle: {href:local('collections.css','20261030-collections1')},
     koreanStyle: {href:local('korean-promos.css','20261101-responsive-image1')},
     chinese: {src:local('chinese-catalog.js','20261113-cn-new-boxes2'),ready:()=>!!root.ChineseCatalog},
-    english: {src:local('english-catalog.js','20261113-hubperf-r1'),ready:()=>typeof root.EnglishCatalog?.ensureData==='function'},
+    english: {src:local('english-catalog.js','20261210-sales'),ready:()=>typeof root.EnglishCatalog?.ensureData==='function'},
     englishSearch: {src:local('english-search.js','20260908-search1'),ready:()=>!!root.EnglishSearch},
     riftbound: {src:local('riftbound-catalog.js','20261030-rarity1'),ready:()=>!!root.RiftboundCatalog},
     chiikawa: {src:local('chiikawa-catalog.js','20261112-menu1'),ready:()=>!!root.ChiikawaCatalog},

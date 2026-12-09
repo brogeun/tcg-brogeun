@@ -12,6 +12,7 @@ class Element {
     return [...this.innerHTML.matchAll(/data-card-rarity="([^"]*)"/g)].map(m=>({owner:this,dataset:{cardRarity:m[1]},disabled:false,focus(){},closest(){return this;}}));
   }
   querySelector(){return null;}
+  addEventListener(name,handler){this[name]=handler;}
   contains(button){return button.owner===this;}
   focus(){}
 }
@@ -41,9 +42,9 @@ function setup(kind){
     code="let active=fixture,selected=null,page=1,query='',cardRarities=[],cardScroll=0;const PAGE_SIZE=18;"+between(source,'  function body(){','  async function open(');
   }else{
     code="let active=fixture,currentCard=null,cardPage=1,cardQuery='',cardRarities=[],cardScroll=0,linkNotice='';const cardsPerPage=18,CARDS_PER_PAGE=18;"+
-      between(source,'  function setBody(){','  async function open(')+between(source,'  function detail(id){','  async function share(');
+      between(source,'  function setBody(){','  async function open(')+between(source,kind.id==='enc'?'  function dailySales(':'  function detail(id){','  async function share(');
   }
-  if(kind.id==='enc')code="let setImageManifest=null;"+between(source,'  const SET_IMAGE_LABELS=','  function art(')+code;
+  if(kind.id==='enc')code="let setImageManifest=null;"+between(source,'  const gradeNames=','  const icon=')+between(source,'  const SET_IMAGE_LABELS=','  function art(')+code;
   vm.runInContext(code,ctx,{filename:kind.file});
   const render=()=>vm.runInContext(kind.panel+'()',ctx);
   const update=()=>vm.runInContext(kind.body+'()',ctx);
@@ -74,6 +75,45 @@ for(const kind of kinds)test(kind.id+' real box adapter: OR, search, filtered co
   vm.runInContext(kind.query+'=""',h.ctx);h.update();h.clickRarity('');assert(h.count().includes('1 / 4'));
   h.clickRarity('unknown');assert.equal(h.rows().length,2);assert(h.count().includes('1 / 1'));
   vm.runInContext(kind.query+'="no-match"',h.ctx);h.update();assert.equal(h.rows().length,0);assert(h.count().includes('1 / 1'));
+});
+
+test('English Bidoof detail renders dated source prices and switches between comparable sale groups',()=>{
+  const h=setup(kinds[0]);
+  const set=JSON.parse(fs.readFileSync(path.join(root,'data/english-sets/EN-TCG11149.json'),'utf8'));
+  const card=set.cards.find(c=>String(c.sourceId)==='35381');
+  const price=cents=>'₩'+Math.floor(cents/100*1319.5).toLocaleString('ko-KR');
+  h.ctx.money=price;
+  h.ctx.window.TCGFX={getState:()=>({date:'2026-12-08'})};
+  h.fixture.cards=[card];
+  vm.runInContext('detail("35381")',h.ctx);
+  const html=h.panelHTML();
+  assert.equal((html.match(/class="px-grade"/g)||[]).length,6);
+  assert.match(html,/싱글카드/);
+  assert.match(html,/₩3,325,140/);
+  assert.match(html,/₩791,686/);
+  assert.match(html,/공개 기록 7건/);
+  assert.match(html,/구매자 수수료 포함/);
+  assert.match(html,/ebay\.com\/itm\/940119956074/);
+  assert.doesNotMatch(html,/미국 시장 참고가|\$[0-9]/);
+  h.ids.get('encSaleGroup').change({target:{value:1}});
+  assert.match(h.ids.get('encSaleChart').innerHTML,/2026-04-21/);
+  assert.doesNotMatch(h.ids.get('encSaleChart').innerHTML,/2026-11-02/);
+});
+test('English history rejects wrong identity and deduplicates a reviewed eBay item over a guide row',()=>{
+  const h=setup(kinds[0]);
+  const row={date:'2026-12-04',grade:'PSA 9',priceCents:49500,currency:'USD',basis:'item_price',
+    url:'https://www.ebay.com/itm/940119956074',language:'en',number:'SWSH177',printing:'Holofoil'};
+  h.ctx.card={number:'SWSH177',psa10:{language:'en',grade:'PSA 10',currency:'USD',sales:[
+    {...row,priceCents:70000,url:'https://www.ebay.co.uk/itm/940119956074'}
+  ]},completedSales:[
+    row,{...row,number:'SWSH178'},{...row,language:'ja'},
+    {...row,url:'https://www.ebay.com.example.com/itm/123'},
+    {...row,url:'https://www.fanaticscollect.com/weekly/5092c28e-fb9c-11f0-a14f-0a58a9feac02'}
+  ]};
+  const sales=vm.runInContext('completedSales(card)',h.ctx);
+  assert.equal(sales.length,1);
+  assert.equal(sales[0].grade,'PSA 9');
+  assert.equal(sales[0].priceCents,49500);
 });
 
 test('JP/OP inline box path includes helper and restoration, not collection markup',()=>{

@@ -20,6 +20,8 @@ on:
       - 'scripts/audit/catalogue-repairs.test.cjs'
       - 'scripts/verify_card_info_prices_production.cjs'
       - 'scripts/test_futuristic_market.mjs'
+      - 'scripts/test_box_rarity_adapters.cjs'
+      - 'scripts/test_market_references.cjs'
       - 'scripts/test_anniversary_sets.mjs'
       - 'scripts/test_fx_display.cjs'
       - 'scripts/sync_futuristic_market.py'
@@ -50,6 +52,7 @@ on:
       - 'scripts/build_tcg_card_info.py'
       - 'scripts/collect_snkrdunk_games.py'
       - 'data/japanese-catalog.json'
+      - 'data/english-sets/**'
       - 'config/english-trainer-kit-packages.json'
       - 'scripts/collect_us_market.py'
       - 'scripts/test_shared_trainer_kits.py'
@@ -115,8 +118,12 @@ jobs:
             /data/cards-by-set/
             /config/
             /data/english-catalog.json
+            /data/english-sets/EN-TCG11149.json
+            /data/us-market.json
+            /data/us-market/EN-TCG11149.json
             /data/japanese-catalog.json
             /images/onepiece/OP17-DON-*.webp
+            /images/onepiece/OP18-DON-*.webp
             /images/pokemon/tcgcollector-*.webp
             /images/pokemon-vintage/L3/tcg-26021.webp
             /images/pokemon-vintage/L2/tcg-26093.webp
@@ -142,6 +149,7 @@ jobs:
           python scripts/reviewed_market_card_images.py --root . --verify-only
           python -m unittest scripts.test_reviewed_market_card_images
           node --test --test-concurrency=1 scripts/test_card_info_pricing_integration.cjs
+          node --test --test-name-pattern='English|current US matched card|US prices leave' scripts/test_box_rarity_adapters.cjs scripts/test_market_references.cjs
           node --test --test-concurrency=1 scripts/test_verify_card_info_prices.cjs
           node --test scripts/test_contained_artwork_data.cjs
           node --test scripts/audit/catalogue-repairs.test.cjs

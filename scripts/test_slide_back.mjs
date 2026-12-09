@@ -60,7 +60,7 @@ const ui = {
     return null;
   }},
   closeSlidePanel(){slideOpen=false;},closeAnyModal(){gridOpen=false;},
-  openSetGrid(code,name,url,state){restored.push(state);gridOpen=true;}
+  openSetGrid(code,name,url,state){restored.push({...state});gridOpen=true;}
 };
 vm.createContext(ui);
 vm.runInContext(html.slice(html.indexOf('let _LAST_OPENED_SET = null;'),html.indexOf('const _origOpenSetGrid')),ui);
@@ -74,7 +74,7 @@ assert.ok(ui.window.backFromSetView());
 assert.equal(pendingBack,1,'Repeated native callbacks must not skip the grid');
 assert.ok(ui.restoreSetHistory(stateEntries[--cursor]));
 assert.equal(restored.length,1);
-assert.deepEqual(restored[0],{...set,scrollTop:537,focusIndex:41});
+assert.deepEqual(restored[0],{...set,scrollTop:537,focusIndex:41,fromHistory:true});
 assert.equal(slideOpen,false);
 assert.ok(gridOpen);
 assert.ok(ui.window.backFromSetView());

@@ -7487,17 +7487,17 @@ async function showSetHistory(view) {
     _LAST_OPENED_SET = view.set;
     return openSlidePanel(view.offer.id,view.offer.image);
   }
-  await openSetGrid(setCode, setName, externalUrl, view.set, true);
+  await openSetGrid(setCode, setName, externalUrl, {...view.set, fromHistory:true});
   if (view.cardIndex == null || history.state?.tcgSetView?.cardIndex !== view.cardIndex ||
       history.state.tcgSetView.set.setCode !== setCode) return;
   document.querySelector(`#anyModal.open [data-card-index="${view.cardIndex}"]`)?.click();
 }
 
 const _origOpenSetGrid = window.openSetGrid;
-window.openSetGrid = function(setCode, setName, externalUrl, restore = {}, fromHistory = false) {
+window.openSetGrid = function(setCode, setName, externalUrl, restore = {}) {
   _LAST_OPENED_SET = {setCode, setName, externalUrl, page:restore.page || 1, scrollTop:restore.scrollTop || 0, expanded:!!restore.expanded, cardKey:restore.cardKey || '', rarities:Array.isArray(restore.rarities) ? restore.rarities.slice() : []};
   _LAST_OPENED_SET.focusIndex = restore.focusIndex;
-  if (!fromHistory && location.hash === '#cardinfo') {
+  if (!restore.fromHistory && location.hash === '#cardinfo') {
     const current = history.state?.tcgSetView;
     writeSetHistory({set:_LAST_OPENED_SET}, current?.set.setCode === setCode && current.cardIndex == null);
   }

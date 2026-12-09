@@ -175,8 +175,19 @@
     if(!active)return;const url=new URL(location.href);url.search='';url.searchParams.set('set',active.code);if(currentCard)url.searchParams.set('card',currentCard.sourceId);url.hash='cardinfo';
     try{if(navigator.share)await navigator.share({title:currentCard?name(currentCard):active.name,url:url.href});else{await navigator.clipboard.writeText(url.href);showToast('링크를 복사했습니다');}}catch(e){if(e.name!=='AbortError')showToast('링크를 복사하지 못했습니다');}
   }
+  function addBoxPageJumps(list) {
+    const nav = list?.querySelector('.ci-list-pages');
+    if (!nav) return;
+    const buttons = nav.querySelectorAll('button[data-ci-list-page]');
+    if (buttons.length !== 2) return;
+    const [previous, next] = buttons;
+    const pageCount = Number(nav.querySelector('[role="status"]')?.textContent.match(/\/\s*(\d+)/)?.[1]);
+    if (!(pageCount > 1)) return;
+    previous.insertAdjacentHTML('beforebegin', `<button type="button" data-ci-list-page="1" aria-label="맨 처음 페이지" ${previous.disabled ? 'disabled' : ''}>«</button>`);
+    next.insertAdjacentHTML('afterend', `<button type="button" data-ci-list-page="${pageCount}" aria-label="맨 마지막 페이지" ${next.disabled ? 'disabled' : ''}>»</button>`);
+  }
   const originalRender=renderCardInfo,originalOpen=window.openSetGrid;
-  renderCardInfo=function(){const onepieceFilters=document.getElementById('onepieceCategoryFilters');if(onepieceFilters)onepieceFilters.hidden=CI_TAB!=='onepiece';const list=document.getElementById('cardInfoList');if(list){list.classList.remove('enc-set-list');list.dataset.catalogLanguage=CI_TAB==='pokemon'?language:'';}if(language==='zh-CN'&&CI_TAB==='pokemon'){ensureLanguages();window.ChineseCatalog?.render();}else if(language==='en'&&CI_TAB==='pokemon')render();else{originalRender();ensureLanguages();}};
+  renderCardInfo=function(){const onepieceFilters=document.getElementById('onepieceCategoryFilters');if(onepieceFilters)onepieceFilters.hidden=CI_TAB!=='onepiece';const list=document.getElementById('cardInfoList');if(list){list.classList.remove('enc-set-list');list.dataset.catalogLanguage=CI_TAB==='pokemon'?language:'';}if(language==='zh-CN'&&CI_TAB==='pokemon'){ensureLanguages();window.ChineseCatalog?.render();}else if(language==='en'&&CI_TAB==='pokemon')render();else{originalRender();addBoxPageJumps(list);ensureLanguages();}};
   window.openSetGrid=function(code,...args){if(code.startsWith('CN-'))return window.ChineseCatalog?.open(code,typeof args[0]==='string'?args[0]:args[1]||null);if(code.startsWith('EN-'))return open(code);request++;window.ChineseCatalog?.cancelPending?.();return originalOpen(code,...args);};
   document.addEventListener('input',e=>{if(e.target.id==='encCardSearch'){cardQuery=e.target.value;cardPage=1;setBody();}});
   document.addEventListener('click',e=>{

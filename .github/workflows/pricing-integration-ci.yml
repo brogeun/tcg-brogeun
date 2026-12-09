@@ -55,6 +55,8 @@ on:
       - 'data/english-sets/**'
       - 'config/english-trainer-kit-packages.json'
       - 'scripts/collect_us_market.py'
+      - 'scripts/build_us_market_history.py'
+      - 'scripts/test_build_us_market_history.py'
       - 'scripts/test_shared_trainer_kits.py'
       - 'scripts/test_unresolved_box_reviews.cjs'
       - 'scripts/test_contained_market_versions.cjs'
@@ -165,4 +167,5 @@ jobs:
           node --test scripts/test_remaining_market_links.cjs
           node scripts/verify_reviewed_pokemon_fallbacks.cjs
           python -m unittest scripts.test_collect_us_market scripts.test_shared_trainer_kits
+          python -m unittest scripts.test_build_us_market_history
           python scripts/test_refresh_registered_box_quotes.py

@@ -10,6 +10,7 @@ on:
     # Only collector changes need an additional live-source refresh.
     paths:
       - 'scripts/collect_us_market.py'
+      - 'scripts/build_us_market_history.py'
       - 'config/english-trainer-kit-packages.json'
       - 'scripts/collect_yuyutei_market.py'
       - 'scripts/yuyutei_observations.py'
@@ -54,6 +55,7 @@ jobs:
       - name: Offline collector, integrity and publication contracts
         run: |
           python -m unittest scripts.test_collect_us_market scripts.test_shared_trainer_kits
+          python -m unittest scripts.test_build_us_market_history
           python -m unittest discover -s tests -p test_yuyutei_market.py
           python -m unittest discover -s tests -p test_yuyutei_observations.py
           python scripts/test_collect_mercari_references.py
@@ -138,8 +140,11 @@ jobs:
           print('US refresh outcome:', outcome)
           PY
       - name: Validate US output and retained last-good references
-        if: always() && steps.assess.outcome == 'success'
+        if: always() && (steps.assess.outcome == 'success' || steps.assess.outcome == 'partial')
         run: python scripts/validate_reference_markets.py --root . --output .cache/reference-check-us.json
+      - name: Record observed US single-card reference prices
+        if: steps.assess.outcome == 'success' || steps.assess.outcome == 'partial'
+        run: python scripts/build_us_market_history.py --root .
       - name: Publish verified US data without replacing unrelated commits
         run: python scripts/publish_data_snapshot.py --references --base "$COLLECTION_COMMIT" --message 'Refresh US market references'
 

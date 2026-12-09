@@ -148,7 +148,9 @@ class Validator:
         seen, matched, priced, quotes, sealed_total, stale_sets = set(), 0, 0, 0, 0, 0
         for entry in manifest["sets"]:
             code = entry.get("code")
-            require(isinstance(code, str) and re.fullmatch(r"EN-[A-Za-z0-9_-]+", code), "invalid English set code")
+            riftbound = entry.get("brand") == "riftbound"
+            namespace = r"RB-EN-[A-Z0-9]+" if riftbound else r"EN-[A-Za-z0-9_-]+"
+            require(isinstance(code, str) and re.fullmatch(namespace, code), "invalid English set code")
             require(code not in seen, "duplicate US set code")
             seen.add(code)
             require(entry.get("file") == f"/data/us-market/{code}.json", "US shard path/set mismatch")
@@ -169,7 +171,7 @@ class Validator:
                 self.current["stale"] = True
             set_quotes, set_priced, product_ids = 0, 0, set()
             for source_id, card in cards.items():
-                require(str(source_id).isdigit(), "invalid English source card ID")
+                require(bool(re.fullmatch(r"[a-z0-9-]+" if riftbound else r"[0-9]+", str(source_id))), "invalid English source card ID")
                 require("psa10" not in card and "psa9" not in card and "grade" not in card,
                         "US ungraded reference must not replace PSA fields")
                 require(card.get("sourcePrinting", "unspecified") == "unspecified", "US catalog printing must not be inferred")

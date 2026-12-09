@@ -183,6 +183,25 @@ test('US prices leave missing IDs alone and wait for a confirmed exchange rate',
   await api.mountEnglishCard(element,{setCode:set.code,sourceId:'35381'});
   assert.equal(element.textContent,'환율 확인 중');
 });
+test('English history uses only the matched product, preserves observed days and separates reference prices',async()=>{
+  const manifest=read('data/us-market.json');
+  const set=manifest.sets.find(row=>row.code==='EN-TCG11149');
+  const card=read(set.file.slice(1)).cards['35381'];
+  const bucket=Number(card.productId)%32,path=`/data/us-market/history/${String(bucket).padStart(2,'0')}.json`;
+  const data={schemaVersion:1,bucket,source:'TCGCSV',upstreamMarket:'TCGplayer',currency:'USD',
+    priceKind:'ungraded_market_estimate_history',days:['2026-12-03','2026-12-04','2026-12-05','2026-12-06'],
+    products:{[card.productId]:{Holofoil:[[0,50000,1],[3,51000]]}}};
+  const fx={getState:()=>({available:true,date:'2026-12-08'}),convert:(amount,currency)=>currency==='USD'?amount*1300:null};
+  const {api,requests}=runtime(new Map([[path,data]]),fx);
+  const element={isConnected:true,innerHTML:'—'},historyElement={isConnected:true,hidden:true,querySelector:()=>null};
+  await api.mountEnglishCard(element,{setCode:set.code,sourceId:'35381',historyElement});
+  assert.equal(requests.length,3);
+  assert.equal(historyElement.hidden,false);
+  assert.match(historyElement.innerHTML,/싱글카드 참고가 추이/);
+  assert.match(historyElement.innerHTML,/₩650,000/);
+  assert.match(historyElement.innerHTML,/3회 관측/);
+  assert.doesNotMatch(historyElement.innerHTML,/2026-12-05|거래량/);
+});
 test('current Yuyutei indices decode exact IDs without collapsing products',()=>{
   const {api}=runtime(),manifest=read('data/yuyutei-market.json');assert.ok(manifest.games.length);for(const game of manifest.games){const index=read(game.shard.slice(1)),rows=api.yuyuRows(index),ids=new Set(rows.map(row=>row.id));assert.equal(ids.size,rows.length);for(const row of rows.slice(0,12)){const html=api.yuyuItem(row,index.sourceAsOf);assert.ok(html.includes(row.id));assert.match(html,/유유테이/);assert.match(row.sourceUrl,/^https:\/\/yuyu-tei\.jp\/sell\//);}}
 });

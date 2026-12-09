@@ -6,7 +6,7 @@
   const local = (file, version) => '/assets/' + file + '?v=' + version;
   const assets = {
     referencesStyle: {href:local('market-references.css','20261113-hubperf1')},
-    references: {src:local('market-references.js','20261210-sales'),ready:()=>typeof root.MarketReferences?.mountEnglishCard==='function'},
+    references: {src:local('market-references.js','20261210-market-scope'),ready:()=>typeof root.MarketReferences?.mountEnglishCard==='function'},
     portfolioStyle: {href:local('portfolio-screen.css','20261113-hubperf1')},
     portfolio: {src:local('portfolio-screen.js','20261113-hubperf1'),ready:()=>typeof root.PortfolioScreen?.holdings==='function'&&typeof root.PortfolioScreen?.status==='function'&&!!document.getElementById('pfxStatus')},
     centeringStyle: {href:local('centering-tool.css','20261025-grade-range-v1')},
@@ -25,9 +25,9 @@
     collectionsStyle: {href:local('collections.css','20261030-collections1')},
     koreanStyle: {href:local('korean-promos.css','20261101-responsive-image1')},
     chinese: {src:local('chinese-catalog.js','20261113-cn-new-boxes2'),ready:()=>!!root.ChineseCatalog},
-    english: {src:local('english-catalog.js','20261210-sales'),ready:()=>typeof root.EnglishCatalog?.ensureData==='function'},
+    english: {src:local('english-catalog.js','20261210-market-scope'),ready:()=>typeof root.EnglishCatalog?.ensureData==='function'},
     englishSearch: {src:local('english-search.js','20260908-search1'),ready:()=>!!root.EnglishSearch},
-    riftbound: {src:local('riftbound-catalog.js','20261030-rarity1'),ready:()=>!!root.RiftboundCatalog},
+    riftbound: {src:local('riftbound-catalog.js','20261210-market-scope'),ready:()=>!!root.RiftboundCatalog},
     chiikawa: {src:local('chiikawa-catalog.js','20261112-menu1'),ready:()=>!!root.ChiikawaCatalog},
     aliases: {src:local('tcg-search-aliases.js','20261101-ko1'),ready:()=>!!root.TCGSearchAliases},
     cardinfo: {src:local('tcg-card-info.js','20261112-roster-size1'),ready:()=>!!root.TCGCardInfo},

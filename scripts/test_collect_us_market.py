@@ -46,6 +46,28 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(us.number("001/165"), us.number("1/165"))
         self.assertEqual(self.build(products=[product(number="223/165")])["cards"], {})
 
+    def test_verified_set_then_unique_number_can_join_provider_without_denominator(self):
+        source = catalog()
+        source["name"] = "Test Set"
+        source["cards"][0]["name"] = "Charizard ex (Test Set 223/197)"
+        shortened = product(number="223", title="Charizard ex")
+        self.assertEqual(self.build(cards=source, products=[shortened])["cards"]["source-1"]["productId"], "10")
+        source["cards"].append({**source["cards"][0], "sourceId": "source-2",
+                                "name": "Charizard ex (Test Set 223/165)", "number": "223/165"})
+        self.assertEqual(self.build(cards=source, products=[shortened])["cards"], {})
+
+    def test_riftbound_keeps_alternate_art_and_regular_printings_separate(self):
+        card = {"id": "ven-001a-166", "number": "VEN-001a/166", "name": "Baccai Sandspinner",
+                "setCode": "RB-EN-VEN", "language": "en", "rarity": "Common"}
+        source = {"code": "RB-EN-VEN", "displayCode": "VEN", "language": "en", "brand": "riftbound", "cards": [card]}
+        group = {"groupId": 24698, "categoryId": 89, "name": "Vendetta"}
+        normal = {**product(number="001/166", group=24698, title=card["name"], rarity="Common"), "categoryId": 89}
+        showcase = {**product(pid=11, number="001a/166", group=24698, title=card["name"] + " (Alternate Art)", rarity="Showcase"), "categoryId": 89}
+        prices = [PRICE, {**PRICE, "productId": 11, "subTypeName": "Foil"}]
+        shard = us.build_shard(source, group, [normal, showcase], prices, "2026-12-08T20:00:00Z", "2026-12-09T00:00:00Z")
+        self.assertEqual(shard["cards"][card["id"]]["productId"], "11")
+        self.assertEqual(list(shard["cards"][card["id"]]["printings"]), ["Foil"])
+
     def test_wrong_set_product_rejects_whole_response(self):
         with self.assertRaises(ValueError):
             self.build(products=[product(group=101)])
@@ -173,7 +195,7 @@ class SetMappingTests(unittest.TestCase):
         self.assertEqual(us.map_sets([{**source, "release": "2010.11.01"}], [target])[source["code"]]["status"], "unmapped")
         self.assertEqual(us.map_sets([source], [{**target, "publishedOn": "2010-11-04T00:00:00"}])[source["code"]]["status"], "unmapped")
         self.assertEqual(us.map_sets([source], [{**target, "groupId": 999}])[source["code"]]["status"], "unmapped")
-        self.assertNotIn("EN-TCG1175", us.REVIEWED_DATE_OVERRIDES)
+        self.assertEqual(us.REVIEWED_DATE_OVERRIDES["EN-TCG1175"], (1423, "2003-09-01", "2003-08-01", 25))
         self.assertNotIn("EN-TCG11141", us.REVIEWED_DATE_OVERRIDES)
 
 

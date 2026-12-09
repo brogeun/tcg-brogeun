@@ -2759,7 +2759,7 @@ document.addEventListener('click', e => {
 
 // 브라우저 뒤로가기
 window.addEventListener('popstate', e => {
-  if (restoreSetHistory(e.state)) return;
+  if (window.restoreSetHistory?.(e.state)) return;
   // ① 모달/슬라이드 열려있으면 — 뒤로가기(iOS 스와이프 포함)는 "닫기"로만 동작, 페이지 유지
   //    (모달 위에서 스와이프하면 페이지가 통째로 바뀌어버리는 문제 방지)
   const _sp = document.getElementById('slidePanel');
@@ -7453,12 +7453,6 @@ function recordSetCard(item) {
   writeSetHistory({set, cardIndex:set.focusIndex});
 }
 
-function openSetCardOffer(id, image = '') {
-  const parent = history.state?.tcgSetView;
-  if (parent?.cardIndex != null && !parent.offer) writeSetHistory({...parent, offer:{id,image}});
-  closeAnyModal();
-  return openSlidePanel(id,image);
-}
 
 window.backFromSetView = function() {
   const view = history.state?.tcgSetView;
@@ -7538,6 +7532,13 @@ async function openJapaneseCatalogueCard(card) {
 function breakDetailImage(src,name){
   return `<img src="${escapeHtml(src)}" alt="${escapeHtml(name)}" referrerpolicy="no-referrer" onload="this.classList.toggle('ci-break-portrait',this.naturalWidth<this.naturalHeight)" onerror="this.remove()">`;
 }
+function openSetCardOffer(id, image = '') {
+  const parent = window.history?.state?.tcgSetView;
+  if (parent?.cardIndex != null && !parent.offer) writeSetHistory({...parent, offer:{id,image}});
+  closeAnyModal();
+  return openSlidePanel(id,image);
+}
+
 let CI_CARD_DETAIL_REQUEST = 0;
 document.addEventListener('click', async e => {
   const candidate = e.target.closest('[data-contained-market-id]');
@@ -7574,7 +7575,7 @@ document.addEventListener('click', async e => {
     }
   } catch { unavailable=true; }
   if (!current()) return;
-  recordSetCard(item);
+  window.recordSetCard?.(item);
   if (price?.source==='snkrdunk' && price.status==='priced' && target?.snkrdunkId) {
     closeAnyModal();
     openSlidePanel(target.snkrdunkId, cardImage, identity);

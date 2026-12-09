@@ -44,7 +44,7 @@ test('new categories live in Card Info and source page shortcuts are removed',()
   assert.deepEqual(games(primary), ['pokemon','onepiece','riftbound','korean_promos','collections']);
   assert.match(primary, /id="ciOtherToggle"[^>]*aria-controls="ciOtherTabs"/);
   assert.match(secondary, /id="ciOtherTabs"[^>]*\shidden/);
-  assert.deepEqual(games(secondary), ['dragon_ball_fusion_world','yugioh','digimon','nikke','union_arena','weiss_schwarz']);
+  assert.deepEqual(games(secondary), ['dragon_ball_fusion_world','yugioh','digimon','nikke','union_arena','weiss_schwarz','chiikawa']);
   assert.equal((primary.match(/<button\b/g)||[]).length, 6, 'Exactly six primary categories');
   assert.match(html, /#ciMainTabs\s*\{[^}]*flex-wrap:nowrap[^}]*overflow-x:auto/);
   const assets=assetGraph(root,{html});

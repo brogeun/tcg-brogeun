@@ -1367,7 +1367,7 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
     </section>
 
     <!-- ─── 시세 슬라이드 패널 (카드 그리드 클릭 시 우측에서 슬라이드) ─── -->
-    <div class="slide-overlay" id="slideOverlay" onclick="closeSlidePanel()"></div>
+    <div class="slide-overlay" id="slideOverlay" onclick="if (!backFromSetView()) closeSlidePanel()"></div>
     <aside class="slide-panel" id="slidePanel" aria-hidden="true" aria-label="시세 상세">
       <div class="slide-header">
         <button type="button" class="slide-icon-btn" id="slideFullBtn" title="전체 페이지로 보기" aria-label="전체 페이지로 보기">
@@ -1375,13 +1375,13 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
         </button>
         <div class="slide-actions-top">
           <button type="button" class="slide-icon-btn card-favorite" id="slideWatchBtn" aria-label="즐겨찾기 추가" aria-pressed="false"></button>
-          <button type="button" class="slide-icon-btn" id="slideBackBtn" onclick="backFromSlidePanel()" title="이전 목록으로" aria-label="이전 목록으로 돌아가기">
+          <button type="button" class="slide-icon-btn" id="slideBackBtn" onclick="if (!backFromSetView()) backFromSlidePanel()" title="이전 목록으로" aria-label="이전 목록으로 돌아가기">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg>
           </button>
           <button type="button" class="slide-icon-btn" id="slideShareBtn" title="공유" aria-label="공유">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.4M8.2 13.2l7.6 4.4"/></svg>
           </button>
-          <button type="button" class="slide-icon-btn" onclick="closeSlidePanel()" title="닫기" aria-label="닫기">
+          <button type="button" class="slide-icon-btn" onclick="if (!backFromSetView()) closeSlidePanel()" title="닫기" aria-label="닫기">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
           </button>
         </div>
@@ -2567,9 +2567,9 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
 <script src="/assets/japanese-set-artwork.js?v=20261106-vintage-contents1"></script>
 <script src="/assets/japanese-catalog.js?v=20261113-setmeta1"></script>
 <script src="/assets/home-market.js?v=20260916-1"></script>
-<script src="/assets/anniversary-market.js?v=20261012-direct-detail1"></script>
+<script src="/assets/anniversary-market.js?v=20261209-card-back"></script>
 <script src="/assets/card-artwork.js?v=20261104-modular1"></script>
-<script src="/assets/price-expanded.js?v=20261118-market-day1"></script>
+<script src="/assets/price-expanded.js?v=20261209-card-back"></script>
 <script src="/assets/card-favorites.js?v=20261113-hubperf-r1"></script>
 <link rel="stylesheet" href="/assets/news-detail.css?v=20260907-news1">
 <script src="/assets/news-detail.js?v=20260908-links1"></script>
@@ -2715,6 +2715,7 @@ function go(pageOrPath) {
   if (location.hash !== newHash) {
     history.pushState({page: pageOrPath}, '', newHash);
   }
+  if (page !== 'cardinfo') activeSetEntry = false;
   window._CUR_HASH = newHash;  // popstate 의 모달 닫기 복원용
   // 페이지별 초기화
   const ready=preparePage(page,route);
@@ -2758,6 +2759,7 @@ document.addEventListener('click', e => {
 
 // 브라우저 뒤로가기
 window.addEventListener('popstate', e => {
+  if (window.restoreSetHistory?.(e.state)) return;
   // ① 모달/슬라이드 열려있으면 — 뒤로가기(iOS 스와이프 포함)는 "닫기"로만 동작, 페이지 유지
   //    (모달 위에서 스와이프하면 페이지가 통째로 바뀌어버리는 문제 방지)
   const _sp = document.getElementById('slidePanel');
@@ -2786,7 +2788,12 @@ window.addEventListener('popstate', e => {
   document.querySelectorAll('.nav-item, .mnav-item').forEach(n => {
     n.classList.toggle('active', n.dataset.nav === page);
   });
-  preparePage(page,route);
+  const ready = preparePage(page,route);
+  if (page === 'cardinfo' && e.state?.tcgSetView) {
+    Promise.resolve(ready).then(() => {
+      if (!activeSetEntry && location.hash === '#cardinfo' && history.state?.tcgSetView) showSetHistory(history.state.tcgSetView);
+    });
+  }
   window._CUR_HASH = '#' + path;
 });
 
@@ -2805,6 +2812,11 @@ window.addEventListener('popstate', e => {
       const hash = (location.hash || '').replace(/^#/, '');
       const isHome = !hash || hash === 'home';
       // 1) 모달/오버레이 열려있으면 닫기 우선
+      if (window.backFromSetView?.()) return;
+      if (document.getElementById('slidePanel')?.classList.contains('show') && !document.querySelector('#anyModal.open')) {
+        backFromSlidePanel();
+        return;
+      }
       const openModal = document.querySelector('.modal[style*="display: flex"], .modal.open, [data-modal-open="1"]');
       if (openModal) {
         // Use the same teardown as the close button: cancel pending card loads,
@@ -6059,7 +6071,7 @@ document.addEventListener('click', async (e) => {
 
 // ESC 키로 슬라이드 닫기
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && document.getElementById('slidePanel')?.classList.contains('show')) {
+  if (e.key === 'Escape' && document.getElementById('slidePanel')?.classList.contains('show') && !document.querySelector('#anyModal.open') && !backFromSetView()) {
     closeSlidePanel();
   }
 });
@@ -7090,13 +7102,13 @@ window.openSetGrid = async function(setCode, setName, externalUrl, viewState = {
   const set = CARDINFO[brand].find(s => s.code === setCode);
   const sourceImageElement = [...document.querySelectorAll('.set-tile[data-set-code]')].find(el => el.dataset.setCode === setCode)?.querySelector('img');
   const sourceImage = window.CardThumbnails?.original(sourceImageElement) || sourceImageElement?.getAttribute('src') || (typeof cardInfoSetArtwork==='function' && set ? cardInfoSetArtwork(set).src : set?.image);
-  const opener = document.activeElement;
+  const opener = sourceImageElement?.closest('.set-tile') || document.activeElement;
   openAnyModal(`
     <div class="ci-panel-head">
       <button id="ciExpand" aria-label="패널 전체화면 전환" aria-pressed="false">${ciIcon('maximize-2')}</button>
       <button id="setGridBoxPriceBtn" ${['promotion','limited_product'].includes(set?.category) ? 'hidden' : ''} onclick="gotoBoxPriceFromSet('${setCode}')">${ciIcon('chart-no-axes-combined')}시세 보기</button>
       <button id="ciShare" aria-label="박스 정보 공유">${ciIcon('share-2')}</button>
-      <button id="ciClose" aria-label="박스 정보 닫기" onclick="closeAnyModal()">${ciIcon('x')}</button>
+      <button id="ciClose" aria-label="박스 정보 닫기" onclick="if (!backFromSetView()) closeAnyModal()">${ciIcon('x')}</button>
     </div>
     <div class="ci-panel-info">
       ${sourceImage ? `<img class="ci-panel-thumb" src="${escapeHtml(sourceImage)}" alt="" onerror="this.style.visibility='hidden'">` : '<div class="ci-panel-thumb"></div>'}
@@ -7279,6 +7291,9 @@ window.openSetGrid = async function(setCode, setName, externalUrl, viewState = {
     };
     renderPage();
     scrollArea.scrollTop = Math.max(0, Number(viewState.scrollTop) || 0);
+    if (Number.isInteger(viewState.focusIndex)) {
+      modal.querySelector(`[data-card-index="${viewState.focusIndex}"]`)?.focus({preventScroll:true});
+    }
     if (selectedIndex>=0) {
       viewState.cardKey='';
       const selected=modal.querySelector(`[data-card-index="${selectedIndex}"]`);
@@ -7417,9 +7432,75 @@ window.gotoBoxPriceFromSet = async function(code) {
 
 // 마지막 연 박스 정보 (뒤로가기 용)
 let _LAST_OPENED_SET = null;
+let activeSetEntry = false;
+let setBackPending = false;
+
+function writeSetHistory(view, replace = false) {
+  const state = {...history.state, tcgSetView:view};
+  history[replace ? 'replaceState' : 'pushState'](state, '', location.href);
+  activeSetEntry = true;
+}
+
+// Refresh the parent entry immediately before leaving the grid. A scroll event
+// can still be queued when a tap opens a card.
+function recordSetCard(item) {
+  const parent = history.state?.tcgSetView;
+  if (!parent || parent.cardIndex != null) return;
+  const grid = item.closest('.ci-panel-scroll');
+  if (!grid) return;
+  const set = {..._LAST_OPENED_SET, scrollTop:grid.scrollTop, focusIndex:Number(item.dataset.cardIndex)};
+  writeSetHistory({set}, true);
+  writeSetHistory({set, cardIndex:set.focusIndex});
+}
+
+
+window.backFromSetView = function() {
+  const view = history.state?.tcgSetView;
+  if (!activeSetEntry || !view || location.hash !== '#cardinfo') return false;
+  const modal = document.querySelector('#anyModal.open');
+  if (modal && !modal.matches('.ci-panel') && !modal.querySelector('.ci-card-detail, [data-set-history-detail]')) return false;
+  if (!modal && !document.querySelector('#slidePanel.show')) return false;
+  if (!setBackPending) {
+    setBackPending = true;
+    history.back();
+  }
+  return true;
+};
+
+function restoreSetHistory(state) {
+  setBackPending = false;
+  const view = state?.tcgSetView;
+  const samePage = location.hash === '#cardinfo' && document.body.dataset.page === 'cardinfo';
+  if (!view && !activeSetEntry) return false;
+  activeSetEntry = false;
+  if (document.querySelector('#slidePanel.show')) closeSlidePanel();
+  if (document.querySelector('#anyModal.open')) closeAnyModal();
+  if (!samePage) return false;
+  if (view) showSetHistory(view);
+  return true;
+}
+
+async function showSetHistory(view) {
+  activeSetEntry = true;
+  const {setCode,setName,externalUrl} = view.set;
+  if (view.offer) {
+    _LAST_OPENED_SET = view.set;
+    return openSlidePanel(view.offer.id,view.offer.image);
+  }
+  await openSetGrid(setCode, setName, externalUrl, {...view.set, fromHistory:true});
+  if (view.cardIndex == null || history.state?.tcgSetView?.cardIndex !== view.cardIndex ||
+      history.state.tcgSetView.set.setCode !== setCode) return;
+  document.querySelector(`#anyModal.open [data-card-index="${view.cardIndex}"]`)?.click();
+}
+
 const _origOpenSetGrid = window.openSetGrid;
 window.openSetGrid = function(setCode, setName, externalUrl, restore = {}) {
   _LAST_OPENED_SET = {setCode, setName, externalUrl, page:restore.page || 1, scrollTop:restore.scrollTop || 0, expanded:!!restore.expanded, cardKey:restore.cardKey || '', rarities:Array.isArray(restore.rarities) ? restore.rarities.slice() : []};
+  _LAST_OPENED_SET.focusIndex = restore.focusIndex;
+  if (!restore.fromHistory && location.hash === '#cardinfo') {
+    const current = history.state?.tcgSetView;
+    writeSetHistory({set:_LAST_OPENED_SET}, current?.set.setCode === setCode && current.cardIndex == null);
+  }
   return _origOpenSetGrid(setCode, setName, externalUrl, _LAST_OPENED_SET);
 };
 async function openJapaneseCatalogueCard(card) {
@@ -7451,14 +7532,20 @@ async function openJapaneseCatalogueCard(card) {
 function breakDetailImage(src,name){
   return `<img src="${escapeHtml(src)}" alt="${escapeHtml(name)}" referrerpolicy="no-referrer" onload="this.classList.toggle('ci-break-portrait',this.naturalWidth<this.naturalHeight)" onerror="this.remove()">`;
 }
+function openSetCardOffer(id, image = '') {
+  const parent = window.history?.state?.tcgSetView;
+  if (parent?.cardIndex != null && !parent.offer) writeSetHistory({...parent, offer:{id,image}});
+  closeAnyModal();
+  return openSlidePanel(id,image);
+}
+
 let CI_CARD_DETAIL_REQUEST = 0;
 document.addEventListener('click', async e => {
   const candidate = e.target.closest('[data-contained-market-id]');
   if (candidate) {
     const id = candidate.dataset.containedMarketId;
     if (!/^\d+$/.test(id || '')) return;
-    closeAnyModal();
-    openSlidePanel(id, candidate.dataset.containedMarketImage || '');
+    openSetCardOffer(id, candidate.dataset.containedMarketImage || '');
     return;
   }
   if (e.target.closest('.card-price-fallback a')) return;
@@ -7488,17 +7575,18 @@ document.addEventListener('click', async e => {
     }
   } catch { unavailable=true; }
   if (!current()) return;
+  window.recordSetCard?.(item);
   if (price?.source==='snkrdunk' && price.status==='priced' && target?.snkrdunkId) {
     closeAnyModal();
     openSlidePanel(target.snkrdunkId, cardImage, identity);
     return;
   }
   const lastSet = _LAST_OPENED_SET;
-  const backBtn = lastSet ? `<button class="btn" onclick="reopenLastSet()" style="cursor:pointer;padding:8px 14px;font-size:12px;margin-bottom:12px">← ${escapeHtml(lastSet.setName)} 박스로</button>` : '';
+  const backBtn = lastSet ? `<button class="btn" onclick="if (!backFromSetView()) reopenLastSet()" style="cursor:pointer;padding:8px 14px;font-size:12px;margin-bottom:12px">← ${escapeHtml(lastSet.setName)} 박스로</button>` : '';
   const priceHTML = unavailable ? '<span class="card-price-fallback cpf-none">SNKRDUNK 가격 확인 지연</span>' : window.CardPriceFallback.render(price,{compact:false});
   closeAnyModal();
   openAnyModal(`
-    <div class="modal-head"><h3>카드 정보</h3><button class="modal-close" onclick="closeAnyModal()">✕</button></div>
+    <div class="modal-head"><h3>카드 정보</h3><button class="modal-close" onclick="if (!backFromSetView()) closeAnyModal()">✕</button></div>
     <div class="modal-body ci-card-detail" style="padding:24px;text-align:center">
       ${backBtn}
       ${cardImage ? (window.ContainedCardPrices?.isBreakPrinting?.(identity)?`<div class="ci-break-art">${breakDetailImage(cardImage,cardName)}</div>`:`<img src="${escapeHtml(cardImage)}" alt="${escapeHtml(cardName)}" style="max-width:280px;max-height:380px;width:auto;height:auto;border-radius:8px;margin:0 auto 18px;display:block" referrerpolicy="no-referrer">`) : ''}
@@ -7629,6 +7717,7 @@ window.flushCardInfoSearch?.({render:false});
 renderCardInfo();
 if(_CARDINFO_SETUP_STARTED)return;
 _CARDINFO_SETUP_STARTED=true;
+const savedSetView = history.state?.tcgSetView;
 const routeKey=location.search,initialIntent=window._CI_USER_INTENT||0,initialRouteRun=_FEATURE_ROUTE_RUN;
 const current=()=>initialRouteRun===_FEATURE_ROUTE_RUN&&document.body.dataset.page==='cardinfo'&&location.hash==='#cardinfo'&&location.search===routeKey&&(window._CI_USER_INTENT||0)===initialIntent;
 
@@ -7637,7 +7726,7 @@ window.OnePieceCatalog?.ensureManifest().then(()=>{
   CARDINFO.onepiece=OnePieceCatalog.registerSets(CARDINFO.onepiece);
   if(current()&&CI_TAB==='onepiece')renderCardInfo();
   const query=new URLSearchParams(location.search),code=query.get('set');
-  if(current()&&code&&!/^(?:OP|EB)\d+$/.test(code)){
+  if(!savedSetView&&current()&&code&&!/^(?:OP|EB)\d+$/.test(code)){
     const set=CARDINFO.onepiece.find(s=>s.code===code);
     if(set){CI_TAB='onepiece';document.querySelectorAll('#ciTabs .tab').forEach(t=>{t.classList.toggle('active',t.dataset.ci==='onepiece');t.setAttribute('aria-pressed',String(t.dataset.ci==='onepiece'));});renderCardInfo();openSetGrid(set.code,set.name,set.url||'',{cardKey:query.get('card')||''});}
   }
@@ -7645,7 +7734,9 @@ window.OnePieceCatalog?.ensureManifest().then(()=>{
 
 // Shared box links preserve the existing #cardinfo route used by the apps.
 const sharedSetCode = new URLSearchParams(location.search).get('set');
-if (location.hash === '#cardinfo' && sharedSetCode) {
+if (location.hash === '#cardinfo' && savedSetView) {
+  showSetHistory(savedSetView);
+} else if (location.hash === '#cardinfo' && sharedSetCode) {
   const brand = ['pokemon','onepiece'].find(b => CARDINFO[b].some(s => s.code === sharedSetCode));
   if (brand) {
     CI_TAB = brand;
@@ -10242,7 +10333,7 @@ function openAnyModal(innerHtml, size) {
     modal = document.createElement('div');
     modal.id = 'anyModal';
     modal.className = 'modal';
-    modal.addEventListener('click', e => { if (e.target === modal) closeAnyModal(); });
+    modal.addEventListener('click', e => { if (e.target === modal && !window.backFromSetView?.()) closeAnyModal(); });
     document.body.appendChild(modal);
   }
   const maxWidth = size === 'wide' ? '720px' : '480px';
@@ -10268,7 +10359,7 @@ function closeAnyModal() {
     modal._loginOpener = null;
   }
 }
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAnyModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !window.backFromSetView?.()) closeAnyModal(); });
 
 /* ────────────────────────────────────
    9. 인증 (Magic Link) + 포트폴리오 / 관심 추가

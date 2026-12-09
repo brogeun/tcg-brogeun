@@ -38,7 +38,7 @@ assert.ok(empty);
 assert.equal(ctx.window.HomeMarket.quote({id:empty.id,lastPrice:999,currency:'USD'}),null);
 const card=Object.values(data.products).find(p=>p.kind==='card'&&p.grades.find(g=>g.key==='raw')?.lowestAsk);
 let stopped=false;
-await handler({target:{closest:()=>({dataset:{anniversaryIds:JSON.stringify([card.id]),cardName:card.name},isConnected:true})},
+await handler({target:{closest:selector=>selector.startsWith('.set-card-item') ? {dataset:{anniversaryIds:JSON.stringify([card.id]),cardName:card.name},isConnected:true} : null},
   preventDefault(){},stopImmediatePropagation(){stopped=true;}});
 assert.equal(stopped,true);
 assert.equal(opened,String(card.id),'A card opens the existing shared price panel');
@@ -51,7 +51,7 @@ console.log('PASS: 225 source cards linked, 226 card products + 2 boxes, exact g
 
 // Execute the actual common renderer with deterministic data and a minimal DOM.
 const html=read('index.html');
-const source=html.slice(html.indexOf('async function renderSlidePanel(productId)'),html.indexOf('\nfunction _krw(jpy)'));
+const source=html.slice(html.indexOf('async function renderSlidePanel('),html.indexOf('\nfunction _krw(jpy)'));
 const nodes=new Map();
 function node(key){
   if(!nodes.has(key))nodes.set(key,{innerHTML:'',textContent:'',dataset:{},classList:{toggle(){},remove(){},add(){}},
@@ -59,7 +59,7 @@ function node(key){
   return nodes.get(key);
 }
 Object.assign(ctx,{
-  AnniversaryMarket:market,HomeMarket:ctx.window.HomeMarket,HOME_TOP_CACHE:{},PRICE_CAT:'card',CURRENT_SLIDE_ID:null,
+  AnniversaryMarket:market,HomeMarket:ctx.window.HomeMarket,HOME_TOP_CACHE:{},PRICE_CAT:'card',CURRENT_SLIDE_ID:null,SLIDE_PANEL_REQUEST:0,
   JPY_KRW:8.75,USD_KRW:1300,escapeHtml:s=>String(s),isCardProduct:()=>true,
   enrichPriceProductMetadata:async()=>{},loadCardsDetail:async()=>({cards:{}}),
   fetch:async()=>({ok:false}),PriceProductInfo:{get:async()=>({sets:[]})}

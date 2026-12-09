@@ -116,6 +116,7 @@
   function back() {
     const context=returnContext; returnContext=null;
     window.setExpandedPriceMode(false);
+    if (context?.setCard) { history.back(); return; }
     if (context) {
       go(context.path);
       window.scrollTo(0,context.scroll);
@@ -125,14 +126,14 @@
   }
   document.addEventListener('click',event=>{
     if (event.target.closest('#slideFullBtn') && CURRENT_SLIDE_ID) {
-      returnContext={id:String(CURRENT_SLIDE_ID),path:(location.hash||'#price').slice(1),scroll:window.scrollY};
+      returnContext={setCard:history.state?.tcgSetView?.cardIndex != null,id:String(CURRENT_SLIDE_ID),path:(location.hash||'#price').slice(1),scroll:window.scrollY};
     }
   },true);
   function routeChanged() {
     if (!/^#price\/[^/]+$/.test(location.hash)) {
       window.setExpandedPriceMode(false);
       const context=returnContext;
-      if (context && location.hash==='#'+context.path) {
+      if (context && !context.setCard && location.hash==='#'+context.path) {
         returnContext=null; window.scrollTo(0,context.scroll); openSlidePanel(context.id);
       } else returnContext=null;
     }

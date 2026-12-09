@@ -52,7 +52,9 @@ test('the actual published English metadata stays idle until demand and is read 
   };
   await tick();h.ctx.renderCardInfo();await tick();assert.equal(requested.length,0,'The Japanese default view reads none of the real English payload');
   const result=await h.ctx.EnglishCatalog.ensureData();await h.ctx.EnglishCatalog.ensureImages();
-  assert.equal(result.sets.length,JSON.parse(files.get(paths[0])).sets.length);
+  const codes=JSON.parse(files.get(paths[0])).sets.map(set=>set.code);
+  const expected=codes.includes('EN-DLR')?codes:['EN-DLR',...codes];
+  assert.deepEqual(Array.from(result.sets,set=>set.code),expected);
   assert.equal(requested.length,3);assert.equal(new Set(requested).size,3);
   assert.equal(bytes,[...files.values()].reduce((total,body)=>total+body.length,0));
   await h.ctx.EnglishCatalog.ensureData();await h.ctx.EnglishCatalog.ensureImages();assert.equal(requested.length,3,'Warm demand reuses all three original snapshots');

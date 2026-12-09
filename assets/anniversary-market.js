@@ -92,6 +92,7 @@
     if(token!==request||!item.isConnected)return;
     const rows=ids.map(product).filter(Boolean);
     const name=item.dataset.cardName || '';
+    window.recordSetCard?.(item);
     closeAnyModal();
     // The two packaging offers describe the same printed card. Open the card
     // detail immediately; keep the sealed pack available inside that detail.
@@ -100,13 +101,13 @@
       await window.openSlidePanel(String(opened.id));return;
     }
     if(rows.length===1){await window.openSlidePanel(String(rows[0].id));return;}
-    openAnyModal(`<div class="modal-head"><h3>카드 상품 선택</h3><button class="modal-close" aria-label="닫기" onclick="closeAnyModal()">✕</button></div>
-      <div class="modal-body" style="padding:20px;text-align:center">
-        <button class="btn" onclick="reopenLastSet()" style="margin-bottom:16px">← 수록 카드로</button>
+    openAnyModal(`<div class="modal-head"><h3>카드 상품 선택</h3><button class="modal-close" aria-label="닫기" onclick="if (!backFromSetView()) closeAnyModal()">✕</button></div>
+      <div class="modal-body" data-set-history-detail style="padding:20px;text-align:center">
+        <button class="btn" onclick="if (!backFromSetView()) reopenLastSet()" style="margin-bottom:16px">← 수록 카드로</button>
         ${rows.length>1?`<p>같은 번호의 상품입니다. 이미지와 버전을 확인해 선택해 주세요.</p><div id="amChoices">${rows.map(p=>`<button class="btn" data-am-id="${esc(p.id)}" style="white-space:normal;margin:4px">${p.packaging?`<strong>${esc(p.packaging==='sealed'?'미개봉 · 1팩':'개봉 · 등급별 시세')}</strong><br>`:''}${esc(p.name)}</button>`).join('')}</div>`:''}
         <div id="amContent">${rows.length?'상품을 선택해 주세요.':`<h3>${esc(name)}</h3><p>번호·버전이 일치하는 스니덩 상품 연결을 확인 중입니다.</p><p style="font-size:12px;color:#888">거래가 없다는 뜻은 아닙니다. 확인되지 않은 다른 카드의 가격은 표시하지 않습니다.</p>`}</div>
       </div>`);
-    document.querySelectorAll('[data-am-id]').forEach(btn=>btn.onclick=()=>{closeAnyModal();window.openSlidePanel(btn.dataset.amId);});
+    document.querySelectorAll('[data-am-id]').forEach(btn=>btn.onclick=()=>window.openSetCardOffer(btn.dataset.amId));
   },true);
   window.AnniversaryMarket={load,product,products,quote,gradeQuote,renderSupplement,rawLabel};
 })();

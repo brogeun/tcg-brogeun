@@ -41,3 +41,45 @@ assert.match(html,/viewState.page = page/);
 assert.match(html,/viewState.scrollTop = scrollArea.scrollTop/);
 assert.match(html,/scrollArea.scrollTop = Math.max\(0, Number\(viewState.scrollTop\) \|\| 0\)/);
 console.log('PASS: button order/label, original set/page/scroll/fullscreen restoration, home/price fallback, no stale navigation');
+const stateEntries = [{page:'cardinfo'}];
+let cursor = 0, pendingBack = 0, gridOpen = false, slideOpen = false;
+const restored = [];
+const history = {
+  get state(){ return stateEntries[cursor]; },
+  pushState(state){ stateEntries.splice(++cursor, Infinity, structuredClone(state)); },
+  replaceState(state){ stateEntries[cursor] = structuredClone(state); },
+  back(){ pendingBack++; }
+};
+const set = {setCode:'SM3+',setName:'Shining Legends',page:3,expanded:true,rarities:['C'],scrollTop:4};
+const modal = {matches:()=>gridOpen,querySelector:()=>null};
+const ui = {
+  window:{},history,location:{hash:'#cardinfo',href:'https://example.test/?set=SM3%2B#cardinfo'},
+  document:{body:{dataset:{page:'cardinfo'}},querySelector(selector){
+    if (selector==='#anyModal.open') return gridOpen ? modal : null;
+    if (selector==='#slidePanel.show') return slideOpen ? {} : null;
+    return null;
+  }},
+  closeSlidePanel(){slideOpen=false;},closeAnyModal(){gridOpen=false;},
+  openSetGrid(code,name,url,state){restored.push(state);gridOpen=true;}
+};
+vm.createContext(ui);
+vm.runInContext(html.slice(html.indexOf('let _LAST_OPENED_SET = null;'),html.indexOf('const _origOpenSetGrid')),ui);
+ui.setFixture=set;
+vm.runInContext('_LAST_OPENED_SET = setFixture; writeSetHistory({set:setFixture});',ui);
+ui.recordSetCard({dataset:{cardIndex:'41'},closest:()=>({scrollTop:537})});
+assert.equal(history.state.tcgSetView.cardIndex,41);
+slideOpen=true;
+assert.ok(ui.window.backFromSetView());
+assert.ok(ui.window.backFromSetView());
+assert.equal(pendingBack,1,'Repeated native callbacks must not skip the grid');
+assert.ok(ui.restoreSetHistory(stateEntries[--cursor]));
+assert.equal(restored.length,1);
+assert.deepEqual(restored[0],{...set,scrollTop:537,focusIndex:41});
+assert.equal(slideOpen,false);
+assert.ok(gridOpen);
+assert.ok(ui.window.backFromSetView());
+assert.ok(ui.restoreSetHistory(stateEntries[--cursor]));
+assert.equal(gridOpen,false);
+assert.equal(cursor,0);
+assert.equal(ui.window.backFromSetView(),false);
+console.log('PASS: Android and browser Back restore the tapped card, filters, page and current scroll before closing the grid');

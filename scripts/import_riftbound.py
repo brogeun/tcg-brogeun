@@ -31,7 +31,11 @@ def normalize(card):
         raise ValueError('Invalid source ID')
     values = lambda key: [v['label'] for v in card.get(key, {}).get('values', [])]
     stat = lambda key: card.get(key, {}).get('value', {}).get('label')
-    return dict(id=card['id'], name=card['name'], number=card['publicCode'],
+    name = card['name']
+    subtitle = card.get('subtitle')
+    if subtitle and not name.endswith(', ' + subtitle):
+        name = f'{name}, {subtitle}'
+    return dict(id=card['id'], name=name, number=card['publicCode'],
         collectorNumber=card['collectorNumber'], language='en', brand='riftbound',
         setCode='RB-EN-'+card['set']['value']['id'],
         rarity=card.get('rarity', {}).get('value', {}).get('label', ''),

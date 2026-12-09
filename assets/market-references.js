@@ -1,7 +1,7 @@
 /* Source references keep currency, printing and price kind independent. */
 (() => {
   'use strict';
-  const VERSION='20261029-1',cache=new Map(),PAGE_SIZE=12;
+  const VERSION='20261210-market-scope',cache=new Map(),PAGE_SIZE=12;
   const GAMES={pokemon:'포켓몬',onepiece:'원피스',weiss_schwarz:'바이스슈발츠',union_arena:'유니온아레나',dragon_ball_fusion_world:'드래곤볼 퓨전월드',yugioh:'유희왕',digimon:'디지몬',chiikawa:'치이카와',nivelarena:'니벨아레나'};
   const aliases={weiss:'weiss_schwarz',unionarena:'union_arena',dragonball:'dragon_ball_fusion_world','weiss-schwarz':'weiss_schwarz','union-arena':'union_arena'};
   const gameKey=value=>aliases[value]||value||'';
@@ -42,7 +42,7 @@
   }
 
   const sourceTime=(record,fallback)=>record?.sourceAsOf||record?.fetchedAt||record?.observedAt||fallback;
-  const printingNames={Normal:'일반 · Normal',Holofoil:'홀로 · Holofoil','Reverse Holofoil':'리버스 홀로 · Reverse Holofoil','1st Edition Holofoil':'초판 홀로 · 1st Edition Holofoil','1st Edition Normal':'초판 일반 · 1st Edition Normal'};
+  const printingNames={Normal:'일반 · Normal',Foil:'포일 · Foil',Holofoil:'홀로 · Holofoil','Reverse Holofoil':'리버스 홀로 · Reverse Holofoil','1st Edition Holofoil':'초판 홀로 · 1st Edition Holofoil','1st Edition Normal':'초판 일반 · 1st Edition Normal'};
   function printingHTML(printings){
     const rows=Object.entries(printings||{});
     if(!rows.length)return '<p class="mr-meta">확인된 판본별 가격이 없습니다.</p>';
@@ -73,9 +73,79 @@
     return `<article class="mr-item" data-reference-id="${esc(record.id)}"><div class="mr-item-head">${art(record.imageUrl)}<div class="mr-item-title"><div class="mr-badges">${tag(exact?'상품 확인':'참고 매물 · 상품 미확인',exact?'mr-positive':'mr-candidate')}${tag(status,record.saleStatus==='unknown'?'mr-candidate':'')}${record.identity?.language?tag(({en:'영문판',ja:'일본어판',ko:'한국어판'})[record.identity.language]||record.identity.language):''}</div><h3>${esc(record.title||'원문 상품 확인 필요')}</h3><p class="mr-meta">${esc((record.matchHints?.cardNumbers||[]).join(' · '))}</p></div>${link(record.sourceUrl,'메루카리 원문',['mercari.com'])}</div><div class="mr-item-bottom"><p class="mr-meta">${record.valuationEligible?'확인된 참고 상품':'자동 평가액 제외'}<br>확인 ${esc(timestamp(record.observedAt||record.lastSuccessfulAt))}${record.fetchStatus==='error'||record.stale?' · 이전 확인 정보, 갱신 지연':''}</p><div class="mr-price"><small>매물 표시 가격 · ${esc(record.price?.currency||'JPY')}</small>${amount(record.price?.amount,record.price?.currency||'JPY')}</div></div></article>`;
   }
   async function usSet(code){const manifest=await json('/data/us-market.json');const set=manifest.sets?.find(item=>item.code===code);if(!set)return {manifest,set:null,data:null};const data=await json(set.file||`/data/us-market/${code}.json`);if(data.setCode!==code)throw Error('Wrong set');return {manifest,set,data};}
+  const wonText=won=>'₩'+Math.floor(won).toLocaleString('ko-KR');
+  function marketHistoryPoints(days, points, fx) {
+    const rows=[];
+    let previous=-1;
+    for(const [start,cents,end=start] of points){
+      if(!Number.isInteger(start)||!Number.isInteger(end)||start<=previous||start>end||end>=days.length||!Number.isSafeInteger(cents)||cents<=0)return [];
+      const won=fx.convert(cents/100,'USD');
+      if(!Number.isFinite(won)||won<=0)return [];
+      for(let i=start;i<=end;i++)rows.push([days[i],won]);
+      previous=end;
+    }
+    return rows;
+  }
+  function marketHistoryChart(rows){
+    const values=rows.map(row=>row[1]),min=Math.min(...values),max=Math.max(...values);
+    const first=Date.parse(rows[0][0]),duration=Date.parse(rows.at(-1)[0])-first;
+    const points=rows.map(([date,won])=>[duration?30+(Date.parse(date)-first)/duration*500:280,max===min?60:100-(won-min)/(max-min)*80,date,won]);
+    return `<p class="px-chart-note">${rows[0][0]}${rows.length>1?' ~ '+rows.at(-1)[0]:''} · ${rows.length}회 관측 · 최저 ${wonText(min)} · 최고 ${wonText(max)}</p>
+      <svg viewBox="0 0 560 120" role="img" aria-label="TCGplayer 싱글카드 참고가 원화 추이">
+      <path d="M30 20H530M30 100H530" fill="none" stroke="#deddda"/>
+      <polyline points="${points.map(row=>row.slice(0,2).join(',')).join(' ')}" stroke="#087d7d" stroke-width="2" fill="none"/>
+      ${points.map(([x,y,date,won])=>`<circle cx="${x}" cy="${y}" r="3" fill="#087d7d"><title>${date} · ${wonText(won)}</title></circle>`).join('')}</svg>`;
+  }
+  async function mountUSHistory(element,card,fx){
+    const pid=String(card.productId);
+    if(!element||!/^\d{1,12}$/.test(pid))return;
+    const bucket=Number(pid.slice(-8))%32;
+    try{
+      const source=await json(`/data/us-market/history/${String(bucket).padStart(2,'0')}.json`);
+      if(!element.isConnected||source.schemaVersion!==1||source.bucket!==bucket||source.source!=='TCGCSV'||source.upstreamMarket!=='TCGplayer'||source.currency!=='USD'||source.priceKind!=='ungraded_market_estimate_history')return;
+      if(!Array.isArray(source.days)||source.days.length>60||source.days.some((day,i)=>!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(day))||(i>0&&day<=source.days[i-1])))return;
+      const series=Object.entries(source.products?.[pid]||{}).filter(([,points])=>Array.isArray(points))
+        .map(([printing,points])=>[printing,marketHistoryPoints(source.days,points,fx)]).filter(([,rows])=>rows.length);
+      if(!series.length)return;
+      const label=printing=>printingNames[printing]?.split(' · ')[0]||printing;
+      element.innerHTML=`<div class="px-section-head"><h2>싱글카드 참고가 추이</h2></div>
+        ${series.length>1?`<label class="enc-sale-filter">판본 <select>${series.map(([printing],i)=>`<option value="${i}">${esc(label(printing))}</option>`).join('')}</select></label>`:`<p class="px-chart-note">${esc(label(series[0][0]))}</p>`}
+        <div class="px-chart">${marketHistoryChart(series[0][1])}</div>
+        <p class="px-chart-note">TCGplayer Market Price · UTC 날짜 · 환율 기준 ${esc(fx.getState().date||'—')}</p>`;
+      element.querySelector('select')?.addEventListener('change',event=>{
+        const selected=series[Number(event.target.value)];
+        if(selected)element.querySelector('.px-chart').innerHTML=marketHistoryChart(selected[1]);
+      });
+      element.hidden=false;
+    }catch{
+      // History is optional and leaves current prices usable during a missing snapshot.
+    }
+  }
   async function mountEnglishCard(element,options){
-    if(!element)return;element.innerHTML='<p class="mr-meta">미국 시장 참고가를 확인하는 중이에요.</p>';
-    try{const {manifest,set,data}=await usSet(options.setCode);if(!element.isConnected)return;const card=data?.cards?.[String(options.sourceId)];element.innerHTML=`<h2>미국 시장 참고가</h2><div class="mr-source-note"><strong>TCGplayer · 미감정 카드</strong>판본별 Market Price와 판매 호가입니다. 위 PSA10 가격과 별도로 살펴보세요.</div>${card?usItem(card,set,data.sourceAsOf||manifest.sourceAsOf):'<p class="mr-meta">이 카드에 연결된 미국 시장 가격이 아직 없습니다.</p>'}`;}catch{if(element.isConnected)element.innerHTML='<h2>미국 시장 참고가</h2><p class="mr-meta">지금은 가격을 불러올 수 없습니다. 잠시 후 다시 확인해 주세요.</p>';}
+    if(!element)return;
+    try{
+      const {manifest,set,data}=await usSet(options.setCode);
+      if(!element.isConnected)return;
+      const card=data?.cards?.[String(options.sourceId)];
+      const prices=Object.entries(card?.printings||{}).filter(([,price])=>
+        price?.currency==='USD'&&price.priceKind==='market_estimate'&&Number.isFinite(price.marketPrice)&&price.marketPrice>0);
+      if(!prices.length)return;
+      const fx=window.TCGFX;
+      if (fx?.ready&&!fx.getState?.().available)await fx.ready;
+      if(!element.isConnected)return;
+      if(!fx?.getState?.().available){element.textContent='환율 확인 중';return;}
+      const converted=prices.map(([printing,price])=>[printing,fx.convert(price.marketPrice,'USD')])
+        .filter(([,won])=>Number.isFinite(won)&&won>0);
+      if(!converted.length)return;
+      const values=converted.map(([printing,won])=>
+        `${wonText(won)} <small>${esc(printingNames[printing]?.split(' · ')[0]||printing)}</small>`);
+      const date=timestamp(sourceTime(card,data.sourceAsOf||manifest.sourceAsOf));
+      const source=link(card.sourceUrl,'TCGplayer 참고가',['tcgplayer.com'])||'TCGplayer 참고가';
+      element.innerHTML=`${values.join('<br>')}<br><small>${source} · ${esc(date)}${set.status==='stale'?' · 갱신 지연':''}</small>`;
+      await mountUSHistory(options.historyElement,card,fx);
+    }catch{
+      // Leave the price tile as rendered when a provider snapshot is unavailable.
+    }
   }
   async function mountEnglishSet(element,options){
     if(!element)return;
@@ -100,7 +170,17 @@
       const token=++state.token;state.rows=[];state.unavailableGame=false;controls();el('mrResults').innerHTML='<p class="mr-empty" role="status">가격 정보를 불러오는 중이에요.</p>';el('mrPages').innerHTML='';el('mrCoverage').textContent='';
       try{
         if(state.source==='us'){
-          const manifest=await json('/data/us-market.json');if(token!==state.token)return;state.manifest=manifest;state.game='pokemon';el('mrGame').innerHTML=options([['pokemon','포켓몬 · 영문판']],state.game);const sets=manifest.sets||[];if(!sets.some(set=>set.code===state.set))state.set=(sets.find(set=>set.matchedCount>0)||sets[0])?.code||'';el('mrSet').innerHTML=options(sets.map(set=>[set.code,`${set.name} · ${set.code.replace(/^EN-/,'')}`]),state.set);el('mrSet').disabled=!sets.length;
+          const manifest=await json('/data/us-market.json');if(token!==state.token)return;state.manifest=manifest;
+          const allSets=manifest.sets||[], games=[['pokemon','포켓몬 · 영문판']];
+          if(allSets.some(set=>set.brand==='riftbound'))games.push(['riftbound','리프트바운드 · 영문판']);
+          const selected=allSets.find(set=>set.code===state.set);
+          if(selected)state.game=selected.brand||'pokemon';
+          if(!games.some(([id])=>id===state.game))state.game='pokemon';
+          el('mrGame').innerHTML=options(games,state.game);
+          const sets=allSets.filter(set=>(set.brand||'pokemon')===state.game);
+          if(!sets.some(set=>set.code===state.set))state.set=(sets.find(set=>set.matchedCount>0)||sets[0])?.code||'';
+          el('mrSet').innerHTML=options(sets.map(set=>[set.code,`${set.name} · ${set.code.replace(/^(?:RB-)?EN-/,'')}`]),state.set);
+          el('mrSet').disabled=!sets.length;
           if(!state.set){state.rows=[];state.shard=null;}else{const set=sets.find(item=>item.code===state.set),data=await json(set.file||`/data/us-market/${state.set}.json`);if(token!==state.token)return;if(data.setCode!==state.set)throw Error('Wrong set');state.shard={...data,_set:set};state.rows=(state.kind==='sealed'?data.sealed||[]:Object.entries(data.cards||{}).map(([id,card])=>({...card,_sourceId:id}))).map(row=>({...row,_setName:set.name}));}el('mrCoverage').textContent=`${state.rows.length.toLocaleString()}개 상품 · 기준 ${timestamp(state.shard?.sourceAsOf||manifest.sourceAsOf)}`;
         }else if(state.source==='yuyu'){
           const manifest=await json('/data/yuyutei-market.json');if(token!==state.token)return;state.manifest=manifest;const games=manifest.games||[],gameOptions=games.map(game=>[gameKey(game.game),GAMES[gameKey(game.game)]||game.label||game.game]);

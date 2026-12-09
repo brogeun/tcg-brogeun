@@ -1,7 +1,7 @@
 /* English data uses the Japanese catalog panel and price-detail styles. */
 (() => {
   'use strict';
-  const VERSION='20261108-photo2',cache=new Map(),size=24,cardsPerPage=18;
+  const VERSION='20261210-sales',cache=new Map(),size=24,cardsPerPage=18;
   let setImageManifest=null,ready=null,imageReady=null,renderRequest=0;
   let lastSetQuery=null;
   let catalog=null,names={},language=window.ChineseCatalog?.initialLanguage||'ja',page=1,active=null,currentCard=null,cardPage=1,cardQuery='',cardRarities=[],cardScroll=0,request=0,opener=null;
@@ -13,9 +13,45 @@
   const money=c=>{if(!Number.isSafeInteger(c)||c<=0)return null;const won=window.TCGFX?.getState?.().available===false?null:window.TCGFX?.convert?.(c/100,'USD');return Number.isFinite(won)&&won>0?'₩'+Math.floor(won).toLocaleString('ko-KR'):'환율 확인 중';};
   const name=c=>names[c.name]||c.name;
   const searchText=s=>String(s||'').toLocaleLowerCase().replace(/\s/g,'');
-  const validPrice=p=>p?.language==='en'&&p.grade==='PSA 10'&&p.currency==='USD';
-  const supportedSale=url=>/^https:\/\/www\.ebay\.(?:com|co\.uk|ca|com\.au|de|es|fr|it)\/itm\/\d+$/.test(url||'');
-  const sourceURL=p=>validPrice(p)&&/^https:\/\/www\.pricecharting\.com\/game\/pokemon-[a-z0-9-]+\/[a-z0-9%'()-]+$/.test(p.sourceUrl||'')?p.sourceUrl:'';
+  const gradeNames=['PSA 10','PSA 9','싱글카드','BGS 10 BL','BGS 10 GL','BGS 9.5'];
+  const validPrice=(price,grade='PSA 10')=>price?.language==='en'&&price.grade===grade&&price.currency==='USD';
+  const ebayItem=url=>/^https:\/\/www\.ebay\.(?:com|co\.uk|ca|com\.au|de|es|fr|it)\/itm\/(\d+)$/.exec(url||'')?.[1];
+  const fanaticsLot=url=>/^https:\/\/www\.fanaticscollect\.com\/(weekly|buy-now)\/([a-f0-9-]{36})(?:\/[a-z0-9-]+)?$/.exec(url||'');
+  const priceBasis={
+    item_price:'상품 판매가',
+    buyer_premium_included:'구매자 수수료 포함',
+    reported:'기록 가격 · 수수료 미확인'
+  };
+  function priceSource(price,grade){
+    if(!validPrice(price,grade))return null;
+    const url=price.sourceUrl||'';
+    if(/^https:\/\/www\.pricecharting\.com\/game\/pokemon-[a-z0-9-]+\/[a-z0-9%'()-]+$/.test(url))return {name:'PriceCharting',url};
+    if(price.source==='Masterball'&&/^https:\/\/masterball\.io\/cards\/[a-z0-9-]+$/.test(url))return {name:'Masterball',url};
+    return null;
+  }
+  function hasSaleAmount(row){
+    return Number.isSafeInteger(row.priceCents)&&row.priceCents>0&&/^\d{4}-\d{2}-\d{2}$/.test(row.date||'')&&Number.isFinite(Date.parse(row.date));
+  }
+  function completedSales(card){
+    const sales=new Map();
+    for(const row of card.completedSales||[]){
+      if(row.language!=='en'||row.currency!=='USD'||row.number!==card.number||!row.printing||!gradeNames.includes(row.grade))continue;
+      if(!hasSaleAmount(row))continue;
+      const ebay=ebayItem(row.url),fanatics=fanaticsLot(row.url);
+      if(ebay&&row.basis==='item_price')sales.set('ebay:'+ebay,{...row,source:'eBay'});
+      else if(fanatics?.[1]==='weekly'&&row.basis==='buyer_premium_included')sales.set('fanatics:'+fanatics[2],{...row,source:'Fanatics Collect'});
+      else if(fanatics?.[1]==='buy-now'&&row.basis==='item_price')sales.set('fanatics:'+fanatics[2]+':'+row.date,{...row,source:'Fanatics Collect'});
+    }
+    // Older imports report PriceCharting's values and carry an eBay listing link.
+    if(validPrice(card.psa10)){
+      for(const row of card.psa10.sales||[]){
+        const ebay=ebayItem(row.url),key='ebay:'+ebay;
+        if(!ebay||sales.has(key)||!hasSaleAmount(row))continue;
+        sales.set(key,{...row,grade:'PSA 10',basis:'reported',source:'PriceCharting · eBay'});
+      }
+    }
+    return [...sales.values()].sort((a,b)=>b.date.localeCompare(a.date));
+  }
   const icon=n=>`<svg class="px-icon" viewBox="0 0 24 24" aria-hidden="true">${({expand:'<path d="M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5"/>',close:'<path d="m6 6 12 12M6 18 18 6"/>',back:'<path d="m12 5-7 7 7 7M5 12h14"/>',share:'<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4M8.6 13.5l6.8 4"/>',external:'<path d="M14 3h7v7M21 3l-9 9M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>'})[n]||''}</svg>`;
   const SET_IMAGE_LABELS={'booster-box':'부스터 박스','elite-trainer-box':'엘리트 트레이너 박스','booster-bundle':'부스터 번들','booster-pack':'부스터 팩','theme-deck':'구성 덱','collection':'컬렉션 상품',logo:'세트 로고'};
   function trustedSetImage(value,kind,productId){
@@ -157,19 +193,70 @@
   }
   function dailySales(sales){const days=new Map();for(const s of sales){const d=days.get(s.date)||{date:s.date,total:0,count:0};d.total+=s.priceCents;d.count++;days.set(s.date,d);}return [...days.values()].sort((a,b)=>a.date.localeCompare(b.date)).map(d=>({...d,price:Math.round(d.total/d.count)}));}
   function historyHTML(sales){
-    const rows=dailySales(sales);if(!rows.length)return '<div class="px-empty">수집된 PSA10 판매 기록이 없습니다.</div>';
+    const rows=dailySales(sales);if(!rows.length)return '<div class="px-empty">확인된 판매 기록이 없습니다.</div>';
     const start=Date.parse(rows[0].date),duration=Date.parse(rows.at(-1).date)-start;
     const max=Math.max(...rows.map(r=>r.price)),min=Math.min(...rows.map(r=>r.price)),spread=max-min||Math.max(max*.1,100),vol=Math.max(...rows.map(r=>r.count)),x=i=>70+(duration?(Date.parse(rows[i].date)-start)/duration*480:240),y=r=>max===min?95:145-(r.price-min)/spread*100;
     return `<svg viewBox="0 0 580 204" role="img" aria-label="공개 판매 기록 날짜별 평균 가격과 기록 수"><path d="M65 45H555M65 145H555" stroke="#EDECE8" fill="none"/>${rows.map((r,i)=>`<rect x="${x(i)-6}" y="${180-r.count/vol*45}" width="12" height="${r.count/vol*45}" fill="#CFE8E5"><title>${r.date} · 공개 기록 ${r.count}건</title></rect>`).join('')}<polyline points="${rows.map((r,i)=>`${x(i)},${y(r)}`).join(' ')}" stroke="#087D7D" stroke-width="2" fill="none"/>${rows.map((r,i)=>`<circle cx="${x(i)}" cy="${y(r)}" r="3" fill="#087D7D"><title>${r.date} · 평균 ${money(r.price)} · ${r.count}건</title></circle>`).join('')}<g fill="#888780" font-size="11"><text x="5" y="47">${money(max)}</text><text x="5" y="147">${money(min)}</text><text x="65" y="198">${rows[0].date}</text>${rows.length>1?`<text x="555" y="198" text-anchor="end">${rows.at(-1).date}</text>`:''}</g></svg>`;
   }
+  function gradeQuote(card,grade,sales){
+    const price=grade==='PSA 10'?card.psa10:card.gradePrices?.[grade];
+    const source=priceSource(price,grade);
+    if(source&&Number.isSafeInteger(price.sourcePriceCents)&&price.sourcePriceCents>0){
+      const date=price.asOf||price.fetchedAt?.slice(0,10);
+      return {...source,cents:price.sourcePriceCents,label:`추정 참고가${date?' · '+date:''}`};
+    }
+    const recent=sales.find(sale=>sale.grade===grade&&sale.basis!=='reported');
+    if(!recent)return null;
+    return {name:recent.source,url:recent.url,cents:recent.priceCents,label:`최근 확인 거래 · ${recent.printing} · ${recent.date} · ${priceBasis[recent.basis]}`};
+  }
+  function historyGroups(sales){
+    const groups=new Map();
+    for(const sale of sales){
+      const key=JSON.stringify([sale.grade,sale.printing||'',sale.basis,sale.source]);
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key).push(sale);
+    }
+    return [...groups.values()].sort((a,b)=>
+      gradeNames.indexOf(a[0].grade)-gradeNames.indexOf(b[0].grade)||
+      b.length-a.length);
+  }
+  function historySection(groups,sales,fxDate){
+    const first=groups[0]||[];
+    const labels=groups.map(([sale])=>[sale.grade,sale.printing,sale.source,priceBasis[sale.basis]].filter(Boolean).join(' · '));
+    return `<section>
+      <div class="px-section-head"><h2>가격 · 거래량 히스토리</h2></div>
+      ${groups.length>1?`<label class="enc-sale-filter">거래 기록 <select id="encSaleGroup">${labels.map((label,i)=>`<option value="${i}">${esc(label)}</option>`).join('')}</select></label>`:labels.length?`<p class="px-chart-note">${esc(labels[0])}</p>`:''}
+      <div class="px-chart" id="encSaleChart">${historyHTML(first)}</div>
+      ${sales.length?`<p class="px-chart-note">날짜별 평균 기록 가격과 공개 기록 수${fxDate?' · 원화 환율 기준 '+esc(fxDate):''}</p>`:''}
+      </section><section>
+      <div class="px-section-head"><h2>판매 기록</h2><span class="px-chart-note">공개 기록 ${sales.length}건</span></div>
+      ${sales.length?`<table class="px-table enc-sales"><thead><tr><th scope="col">판매일</th><th scope="col">등급</th><th scope="col">판매가 · 원화</th><th scope="col">출처</th></tr></thead>
+        <tbody>${sales.map(s=>`<tr><td>${esc(s.date)}</td><td>${esc(s.grade)}${s.printing?`<br><small>${esc(s.printing)}</small>`:''}</td><td>${money(s.priceCents)}<br><small>${priceBasis[s.basis]}</small></td><td><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.source)} ↗</a></td></tr>`).join('')}</tbody></table>`:'<p class="px-chart-note">확인된 판매 내역이 없습니다.</p>'}
+      </section>`;
+  }
   function detail(id){
     const c=active?.cards.find(c=>String(c.sourceId)===String(id));if(!c)return;cardScroll=document.querySelector('#anyModal .enc-scroll')?.scrollTop??cardScroll;currentCard=c;
-    const p=c.psa10,valid=validPrice(p),source=sourceURL(p),value=valid?money(p.sourcePriceCents):null;
-    const sales=valid?(p.sales||[]).filter(s=>Number.isSafeInteger(s.priceCents)&&s.priceCents>0&&/^\d{4}-\d{2}-\d{2}$/.test(s.date||'')&&supportedSale(s.url)):[];
-    const gradeNames=['PSA 10','PSA 9','미감정','BGS 10 BL','BGS 10 GL','BGS 9.5'];
+    const sales=completedSales(c),groups=historyGroups(sales);
+    const quotes=gradeNames.map(grade=>gradeQuote(c,grade,sales)),source=quotes[0];
+    const fxDate=window.TCGFX?.getState?.().date;
     const rarityLabel=window.CardRarityFilters?.metadata(c)?.label||c.rarity||'—',rarityEvidence=window.CardRarityFilters?.evidenceHtml(c)||'';
-    panel(`${header(true)}<div class="ci-panel-scroll enc-detail-scroll"><article class="px-detail enc-detail"><section class="px-summary" aria-label="카드 기본 정보"><div class="px-art enc-detail-art">${art(c,true)}</div><div class="px-summary-main"><div class="px-summary-top"><span class="px-badge">포켓몬 · 영판</span></div><h1 class="px-title" id="encCardTitle">${esc(name(c))}</h1>${name(c)!==c.name?`<p class="px-original">${esc(c.name)}</p>`:''}<p class="px-pack">${esc(active.displayCode||active.code)} · ${esc(active.name)}</p><p class="px-pack">${esc(c.number)} · ${esc(rarityLabel)}</p></div><div class="px-actions"><button type="button" class="px-btn primary" data-enc-back>수록 카드 보기</button>${source?`<a class="px-btn" href="${esc(source)}" target="_blank" rel="noopener noreferrer">${icon('external')}PriceCharting</a>`:''}</div></section><div class="px-content"><section class="px-price-box" aria-label="등급별 현재 시세"><div class="px-price-head"><div><div class="px-current-label">PSA 10 기준 · 원화</div><div class="px-current">${value||'—'}</div></div><div class="px-source">${icon('info')}<span>${value?'PriceCharting · 추정 참고가':valid?'원문 가격 없음':'가격 미수집'}</span></div></div><div class="px-grades">${gradeNames.map((g,i)=>`<div class="px-grade" ${!i?'aria-current="true"':''}><span class="px-grade-label">${g}</span><span class="px-grade-price">${i?'미수집':value||'—'}</span></div>`).join('')}</div><p class="px-chart-note">${value?'현재 참고가격이며 실제 판매가 한 건을 뜻하지 않습니다.':'가격이 확인되면 표시됩니다. 미수집 가격은 0원으로 계산하지 않습니다.'}</p></section><section class="mr-embedded" id="encUSCardMarket" aria-label="미국 시장 참고가"></section><section><div class="px-section-head"><h2>가격 · 거래량 히스토리</h2></div><div class="px-chart">${historyHTML(sales)}</div><p class="px-chart-note">공개된 PSA10 판매 기록의 날짜별 평균 가격(원화) · 막대는 확인된 기록 수입니다. 전체 시장 거래량이나 전체 기간 자료가 아닙니다.</p></section><section><div class="px-section-head"><h2>판매 기록</h2><span class="px-chart-note">확인된 ${sales.length}건</span></div>${sales.length?`<table class="px-table enc-sales"><thead><tr><th scope="col">판매일</th><th scope="col">판매가 · 원화</th><th scope="col">출처</th></tr></thead><tbody>${sales.map(s=>`<tr><td>${esc(s.date)}</td><td>${money(s.priceCents)}</td><td><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(s.date)} ${money(s.priceCents)} 판매 원문">eBay ↗</a></td></tr>`).join('')}</tbody></table>`:'<p class="px-chart-note">수집된 판매 내역이 없습니다.</p>'}</section><section><div class="px-section-head"><h2>카드 정보</h2></div><table class="px-table px-info"><tbody><tr><td>언어</td><td>영문판</td></tr><tr><td>카드 번호</td><td>${esc(c.number)}</td></tr><tr><td>희귀도</td><td>${esc(rarityLabel)}</td></tr><tr><td>확장팩</td><td>${esc(active.name)}</td></tr><tr><td>발매일</td><td>${esc(active.release||'미정')}</td></tr><tr><td>가격 출처</td><td>${valid?'PriceCharting':'미수집'}</td></tr><tr><td>가격 확인일</td><td>${valid?esc(p.fetchedAt?.slice(0,10)||'—'):'—'}</td></tr></tbody></table>${rarityEvidence}</section></div></article></div>`,'encCardTitle');
-    window.MarketReferences?.mountEnglishCard(document.getElementById('encUSCardMarket'),{setCode:active.code,sourceId:c.sourceId});
+    const priceBox=`<section class="px-price-box" aria-label="등급별 시세">
+      <div class="px-price-head"><div><div class="px-current-label">PSA 10 기준 · 원화</div><div class="px-current">${source?money(source.cents):'—'}</div></div>
+        <div class="px-source">${icon('info')}<span>${source?esc(source.label):'가격 미수집'}</span></div></div>
+      <div class="px-grades">${gradeNames.map((grade,i)=>{
+        const quote=quotes[i];
+        return `<div class="px-grade" ${i===0?'aria-current="true"':''}><span class="px-grade-label">${grade}</span><span class="px-grade-price" ${i===2?'id="encSingleCardPrice"':''}>${quote?`${money(quote.cents)}<br><small><a href="${esc(quote.url)}" target="_blank" rel="noopener noreferrer">${esc(quote.name)}</a> · ${esc(quote.label)}</small>`:'—'}</span></div>`;
+      }).join('')}</div>
+      ${fxDate?`<p class="px-chart-note">원화 환율 기준 ${esc(fxDate)}</p>`:''}
+      </section>`;
+    panel(`${header(true)}<div class="ci-panel-scroll enc-detail-scroll"><article class="px-detail enc-detail"><section class="px-summary" aria-label="카드 기본 정보"><div class="px-art enc-detail-art">${art(c,true)}</div><div class="px-summary-main"><div class="px-summary-top"><span class="px-badge">포켓몬 · 영판</span></div><h1 class="px-title" id="encCardTitle">${esc(name(c))}</h1>${name(c)!==c.name?`<p class="px-original">${esc(c.name)}</p>`:''}<p class="px-pack">${esc(active.displayCode||active.code)} · ${esc(active.name)}</p><p class="px-pack">${esc(c.number)} · ${esc(rarityLabel)}</p></div><div class="px-actions"><button type="button" class="px-btn primary" data-enc-back>수록 카드 보기</button>${source?`<a class="px-btn" href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${icon('external')}${esc(source.name)}</a>`:''}</div></section><div class="px-content">${priceBox}<section id="encMarketHistory" hidden></section>${historySection(groups,sales,fxDate)}
+      <section><div class="px-section-head"><h2>카드 정보</h2></div><table class="px-table px-info"><tbody><tr><td>언어</td><td>영문판</td></tr><tr><td>카드 번호</td><td>${esc(c.number)}</td></tr><tr><td>희귀도</td><td>${esc(rarityLabel)}</td></tr><tr><td>확장팩</td><td>${esc(active.name)}</td></tr><tr><td>발매일</td><td>${esc(active.release||'미정')}</td></tr></tbody></table>${rarityEvidence}</section>
+      </div></article></div>`,'encCardTitle');
+    window.MarketReferences?.mountEnglishCard(document.getElementById('encSingleCardPrice'),{setCode:active.code,sourceId:c.sourceId,historyElement:document.getElementById('encMarketHistory')});
+    document.getElementById('encSaleGroup')?.addEventListener('change',event=>{
+      const chart=document.getElementById('encSaleChart'),group=groups[Number(event.target.value)];
+      if(chart&&group)chart.innerHTML=historyHTML(group);
+    });
   }
   async function share(){
     if(!active)return;const url=new URL(location.href);url.search='';url.searchParams.set('set',active.code);if(currentCard)url.searchParams.set('card',currentCard.sourceId);url.hash='cardinfo';

@@ -46,7 +46,7 @@ test('required English data is atomic and shared while optional image metadata r
   const one=api.ensureData(),two=api.ensureData();assert.equal(one,two);
   assert.equal(api.ensureImages(),api.ensureImages());assert.equal(h.englishCalls().length,3);
   catalog.resolve();await tick();assert.equal(api.name(card),'English Card','A half-loaded catalogue cannot publish names or its rows');
-  names.resolve();assert.equal((await one).sets[0].code,'EN-TEST');assert.equal(api.name(card),'영문 카드');
+  names.resolve();assert((await one).sets.some(set=>set.code==='EN-TEST'));assert.equal(api.name(card),'영문 카드');
   assert.equal(h.englishCalls().length,3,'Pending optional images do not delay data or trigger duplicate downloads');
   assert.equal(h.list.innerHTML,'original-pokemon','An explicit search demand prepares data without rendering the hidden catalogue');
   images.resolve();await api.ensureImages();await api.ensureData();assert.equal(h.englishCalls().length,3);

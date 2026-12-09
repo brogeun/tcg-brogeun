@@ -6,9 +6,9 @@ const path=require('node:path');
 const vm=require('node:vm');
 const ROOT=path.resolve(__dirname,'..');
 const read=name=>JSON.parse(fs.readFileSync(path.join(ROOT,name),'utf8'));
-function runtime(extraFiles=new Map()){
+function runtime(extraFiles=new Map(),fx){
   const requests=[];
-  const context={window:{},document:{readyState:'complete',getElementById:()=>null},Intl,URL,Map,Set,Date,console,
+  const context={window:{TCGFX:fx},document:{readyState:'complete',getElementById:()=>null},Intl,URL,Map,Set,Date,console,
     fetch:async url=>{requests.push(url);try{const pathname=url.split('?')[0];return {ok:true,json:async()=>extraFiles.has(pathname)?(typeof extraFiles.get(pathname)==='function'?extraFiles.get(pathname)():extraFiles.get(pathname)):read(pathname.replace(/^\//,''))};}catch{return {ok:false};}}};
   vm.runInNewContext(fs.readFileSync(path.join(ROOT,'assets/market-references.js'),'utf8'),context);
   return {api:context.window.MarketReferences,requests};
@@ -157,15 +157,59 @@ test('full SNKRDUNK loader caps concurrency at four and stops queued requests wh
 test('current Mercari references render actual URLs and respect recorded eligibility',()=>{
   const {api}=runtime(),data=read('data/mercari-references.json');assert.ok(Array.isArray(data.references));for(const row of data.references){const html=api.mercariItem(row,data.updatedAt);assert.match(html,/메루카리 원문/);if(!row.valuationEligible)assert.match(html,/자동 평가액 제외/);if(row.saleStatus==='unknown')assert.match(html,/판매 상태 미확인/);}
 });
-test('current US matched card mounts lazily from only manifest plus its shard',async()=>{
-  const manifest=read('data/us-market.json'),set=manifest.sets.find(row=>row.matchedCount>0);assert.ok(set,'At least one US set must be matched');const shard=read((set.file||`/data/us-market/${set.code}.json`).slice(1)),[sourceId,card]=Object.entries(shard.cards)[0];assert.ok(card);const {api,requests}=runtime(),element={isConnected:true,innerHTML:''};await api.mountEnglishCard(element,{setCode:set.code,sourceId});assert.equal(requests.length,2);assert.match(element.innerHTML,/미국 시장 참고가/);assert.match(element.innerHTML,/TCGplayer/);assert.match(element.innerHTML,/판본별 Market Price/);assert.ok(element.innerHTML.includes(card.sourceUrl.replace(/&/g,'&amp;')));
+test('current US matched card shows won by printing using only its manifest and shard',async()=>{
+  const manifest=read('data/us-market.json'),set=manifest.sets.find(row=>row.code==='EN-TCG11149');
+  const shard=read(set.file.slice(1));
+  const [sourceId,card]=Object.entries(shard.cards).find(([,row])=>row.number==='SWSH177');
+  const rate=read('data/fx-rates.json').rates.USD;
+  const {api,requests}=runtime(new Map(),{
+    getState:()=>({available:true}),
+    convert(amount,currency){assert.equal(currency,'USD');return amount*rate;}
+  });
+  const element={isConnected:true,innerHTML:'—'};
+  await api.mountEnglishCard(element,{setCode:set.code,sourceId});
+  assert.equal(requests.length,2);
+  assert.match(element.innerHTML,/TCGplayer 참고가/);
+  assert.doesNotMatch(element.innerHTML,/미국 시장 참고가|최저 호가|\$[0-9]/);
+  assert.ok(element.innerHTML.includes(card.sourceUrl));
+  assert.ok(element.innerHTML.startsWith('₩'+Math.floor(card.printings.Holofoil.marketPrice*rate).toLocaleString('ko-KR')));
 });
-test('current US missing source ID shows no price instead of a fabricated default printing',async()=>{
-  const set=read('data/us-market.json').sets[0];const {api}=runtime(),element={isConnected:true,innerHTML:''};await api.mountEnglishCard(element,{setCode:set.code,sourceId:'not-an-existing-source-id'});assert.match(element.innerHTML,/연결된 미국 시장 가격이 아직 없습니다/);assert.doesNotMatch(element.innerHTML,/\$0\.00|mr-printing-name/);
+test('US prices leave missing IDs alone and wait for a confirmed exchange rate',async()=>{
+  const set=read('data/us-market.json').sets.find(row=>row.code==='EN-TCG11149');
+  const {api}=runtime(new Map(),{getState:()=>({available:false}),convert(){assert.fail('Unverified rate');}});
+  const element={isConnected:true,innerHTML:'—'};
+  await api.mountEnglishCard(element,{setCode:set.code,sourceId:'missing'});
+  assert.equal(element.innerHTML,'—');
+  await api.mountEnglishCard(element,{setCode:set.code,sourceId:'35381'});
+  assert.equal(element.textContent,'환율 확인 중');
+});
+test('English history uses only the matched product, preserves observed days and separates reference prices',async()=>{
+  const manifest=read('data/us-market.json');
+  const set=manifest.sets.find(row=>row.code==='EN-TCG11149');
+  const card=read(set.file.slice(1)).cards['35381'];
+  const bucket=Number(card.productId)%32,path=`/data/us-market/history/${String(bucket).padStart(2,'0')}.json`;
+  const data={schemaVersion:1,bucket,source:'TCGCSV',upstreamMarket:'TCGplayer',currency:'USD',
+    priceKind:'ungraded_market_estimate_history',days:['2026-12-03','2026-12-04','2026-12-05','2026-12-06'],
+    products:{[card.productId]:{Holofoil:[[0,50000,1],[3,51000]]}}};
+  const fx={getState:()=>({available:true,date:'2026-12-08'}),convert:(amount,currency)=>currency==='USD'?amount*1300:null};
+  const {api,requests}=runtime(new Map([[path,data]]),fx);
+  const element={isConnected:true,innerHTML:'—'},historyElement={isConnected:true,hidden:true,querySelector:()=>null};
+  await api.mountEnglishCard(element,{setCode:set.code,sourceId:'35381',historyElement});
+  assert.equal(requests.length,3);
+  assert.equal(historyElement.hidden,false);
+  assert.match(historyElement.innerHTML,/싱글카드 참고가 추이/);
+  assert.match(historyElement.innerHTML,/₩650,000/);
+  assert.match(historyElement.innerHTML,/3회 관측/);
+  assert.doesNotMatch(historyElement.innerHTML,/2026-12-05|거래량/);
 });
 test('current Yuyutei indices decode exact IDs without collapsing products',()=>{
   const {api}=runtime(),manifest=read('data/yuyutei-market.json');assert.ok(manifest.games.length);for(const game of manifest.games){const index=read(game.shard.slice(1)),rows=api.yuyuRows(index),ids=new Set(rows.map(row=>row.id));assert.equal(ids.size,rows.length);for(const row of rows.slice(0,12)){const html=api.yuyuItem(row,index.sourceAsOf);assert.ok(html.includes(row.id));assert.match(html,/유유테이/);assert.match(row.sourceUrl,/^https:\/\/yuyu-tei\.jp\/sell\//);}}
 });
-test('English catalog still uses the existing independent PSA10 block with separate US hosts',()=>{
-  const source=fs.readFileSync(path.join(ROOT,'assets/english-catalog.js'),'utf8');assert.match(source,/const p=c\.psa10,valid=validPrice\(p\)/);assert.match(source,/id="encUSCardMarket"/);assert.match(source,/id="encUSSetMarket"/);assert.match(source,/mountEnglishCard/);assert.match(source,/mountEnglishSet/);
+test('English catalog mounts singles in the six-grade price panel and retains sealed references',()=>{
+  const source=fs.readFileSync(path.join(ROOT,'assets/english-catalog.js'),'utf8');
+  assert.match(source,/id="encSingleCardPrice"/);
+  assert.doesNotMatch(source,/encUSCardMarket/);
+  assert.match(source,/id="encUSSetMarket"/);
+  assert.match(source,/mountEnglishCard/);
+  assert.match(source,/mountEnglishSet/);
 });

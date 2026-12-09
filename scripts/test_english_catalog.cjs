@@ -7,7 +7,7 @@ const sample=[{date:'2026-09-01',priceCents:10000},{date:'2026-09-01',priceCents
 const rows=JSON.parse(JSON.stringify(api.dailySales(sample)));
 assert.equal(rows.length,2);assert.equal(rows[0].price,11000);assert.equal(rows.reduce((n,r)=>n+r.count,0),3);
 assert(!rows.some(r=>r.date==='2026-09-02'),'Missing days must not be created as zero volume');
-assert.match(api.historyHTML([]),/수집된 PSA10 판매 기록이 없습니다/);
+assert.match(api.historyHTML([]),/확인된 판매 기록이 없습니다/);
 assert.match(api.historyHTML(sample),/₩110,000/);
 assert.doesNotMatch(api.historyHTML(sample),/\$110\.00/);
 assert(!/NaN|Infinity/.test(api.historyHTML([sample[0]])));

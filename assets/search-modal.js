@@ -2,7 +2,12 @@
 (() => {
   const icon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>';
   const closeIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>';
-  let modal, input, list, count, opener, timer, version=0, category='all', language='ja', visible=30, composing=false, ready, retryManifest=false;
+  let modal, input, list, count, opener, timer, version=0, category='all', language='ja', composing=false, ready, retryManifest=false;
+  const mobile=window.matchMedia?.('(max-width: 768px)');
+  const previewSize=10, pageSize=30;
+  mobile?.addEventListener('change',()=>{
+    if(modal && !modal.hidden && !composing){clearTimeout(timer);render()}
+  });
   const normalized=new Map();
   const normalize=value=>window.JapaneseCardNames?.normalizeQuery(value) || String(value||'').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu,'');
   const placeholder=()=>(language==='zh-CN'?'중판':language==='en'?'영판':'일판')+' 카드 및 박스 이름 검색';
@@ -71,23 +76,23 @@
     languages.innerHTML='<button class="gs-language" data-language="ja" aria-pressed="true">일판</button><button class="gs-language" data-language="en" aria-pressed="false">영판</button><button class="gs-language" data-language="zh-CN" aria-pressed="false">중판</button>';
     modal.querySelector('.gs-filters').before(languages);
     languages.querySelectorAll('button').forEach(btn=>btn.onclick=()=>{
-      language=btn.dataset.language;visible=30;clearTimeout(timer);
+      language=btn.dataset.language;clearTimeout(timer);
       languages.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b===btn)));
       input.placeholder=placeholder();
       render();
     });
     modal.querySelector('#gsClose').onclick=close;
-    modal.querySelector('#gsRun').onclick=()=>{clearTimeout(timer);visible=30;render()};
+    modal.querySelector('#gsRun').onclick=()=>{clearTimeout(timer);render()};
     modal.onclick=e=>{if(e.target===modal)close()};
     modal.querySelectorAll('.gs-filter').forEach(btn=>btn.onclick=()=>{
-      category=btn.dataset.kind;visible=30;
+      category=btn.dataset.kind;clearTimeout(timer);
       modal.querySelectorAll('.gs-filter').forEach(b=>b.setAttribute('aria-pressed',String(b===btn)));
       render();
     });
     input.addEventListener('compositionstart',()=>{composing=true;clearTimeout(timer);version++});
     input.addEventListener('compositionend',()=>{composing=false;schedule()});
     input.addEventListener('input',()=>{if(!composing)schedule()});
-    input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&!composing){e.preventDefault();clearTimeout(timer);visible=30;render()}});
+    input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&!composing){e.preventDefault();clearTimeout(timer);render()}});
     modal.addEventListener('keydown',e=>{
       if(e.key==='Escape'&&!e.isComposing&&!composing){e.stopPropagation();close();return}
       if(e.key==='Tab'){
@@ -98,12 +103,17 @@
       }
     });
     list.addEventListener('click',e=>{
-      if(e.target.closest('#gsMore')){visible+=30;render();return}
-      if(e.target.closest('#gsPrevious')){visible=Math.max(30,visible-30);render();return}
+      const button=e.target.closest('[data-search-page]');
+      if(button){
+        if(composing || list.dataset.query!==input.value.trim())return;
+        input.blur();
+        render(Number(button.dataset.searchPage));
+        return;
+      }
       if(e.target.closest('.gs-row'))close();
     });
   }
-  function schedule(){version++;clearTimeout(timer);visible=30;if(!input.value.trim()){list.replaceChildren();count.textContent='';return}timer=setTimeout(render,180)}
+  function schedule(){stopPreview?.();stopPreview=null;version++;clearTimeout(timer);if(!input.value.trim()){list.replaceChildren();count.textContent='';return}timer=setTimeout(render,180)}
   // Transparent CDN margins must not determine the mobile card's visible size.
   const searchArtwork=new Map(), artworkWaiters=[];
   let artworkActive=0;
@@ -157,19 +167,105 @@
     for(const [key,value] of Object.entries({width:art.width*scale,height:art.height*scale,left:(96-w*scale)/2-left*scale,top:(134-h*scale)/2-top*scale}))host.style.setProperty('--gs-art-'+key,value+'px');
     img.replaceWith(host);host.append(img);img.classList.remove('gs-thumb','gs-card-thumb');
   }
-  function watchSearchArtwork() {
+  function watchSearchArtwork(host=list) {
     if(!list||modal.hidden||typeof innerWidth!=='number'||innerWidth>768)return;
-    list.querySelectorAll('.gs-row[data-kind="card"]>img.gs-thumb').forEach(img=>{
+    host.querySelectorAll('.gs-row[data-kind="card"]>img.gs-thumb').forEach(img=>{
       img.addEventListener('load',()=>fitSearchArtwork(img),{once:true});
       if(img.complete)fitSearchArtwork(img);
     });
   }
-  window.addEventListener('resize',watchSearchArtwork);
+  window.addEventListener('resize',()=>watchSearchArtwork());
 
-  async function render(keepScroll=false){
+  // Keep only nearby batches mounted. Empty batches preserve the scroll range.
+  function continuousResults(root,{firstRows,total,load,markup,decorate,current,progress}){
+    const footer=root.querySelector('.search-all-wrap');
+    const size=firstRows.length;
+    let offset=size, busy=false, stopped=false, failed=false;
+    const active=()=>!stopped && footer.parentNode===root && current();
+    const chunks=new WeakMap();
+    function mount(host){
+      const rows=chunks.get(host);
+      host.style.height='';
+      host.innerHTML=markup(rows);
+      decorate(host,rows);
+    }
+    const observer=window.IntersectionObserver && new IntersectionObserver(entries=>{
+      if(!active())return;
+      for(const {target,isIntersecting} of entries){
+        if(isIntersecting){
+          if(!target.childElementCount)mount(target);
+        }else if(target.childElementCount && !target.contains(document.activeElement)){
+          const height=target.getBoundingClientRect().height;
+          if(height){target.style.height=height+'px';target.replaceChildren()}
+        }
+      }
+    },{root,rootMargin:'1800px 0px'});
+    function add(rows){
+      const host=document.createElement('div');
+      host.className='search-batch';
+      chunks.set(host,rows);
+      footer.before(host);
+      mount(host);
+      observer?.observe(host);
+    }
+    const status=document.createElement('button');
+    status.type='button';
+    status.className='search-retry';
+    status.hidden=true;
+    status.textContent='다음 결과 다시 불러오기';
+    status.onclick=()=>{failed=false;status.hidden=true;more()};
+    footer.prepend(status);
+    async function more(){
+      if(!active() || busy || failed || offset>=total)return;
+      const remaining=root.scrollHeight-root.scrollTop-root.clientHeight;
+      if(remaining>footer.offsetHeight+root.querySelector('.search-batch').offsetHeight*0.3 && root.scrollTop>0)return;
+      if(root.scrollTop===0 && remaining>0)return;
+      busy=true;
+      try{
+        const part=await load(offset,size);
+        if(!active() || part?.cancelled)return;
+        if(!part?.results?.length)throw new Error('Missing search batch');
+        add(part.results);
+        offset+=part.results.length;
+        total=part.total;
+        progress?.(offset,total);
+        if(offset<total)requestAnimationFrame(more);
+      }catch{
+        if(active()){failed=true;status.hidden=false}
+      }finally{busy=false}
+    }
+    add(firstRows);
+    root.addEventListener('scroll',more,{passive:true});
+    requestAnimationFrame(more);
+    return ()=>{
+      stopped=true;
+      observer?.disconnect();
+      root.removeEventListener('scroll',more);
+    };
+  }
+  window.continuousSearchResults=continuousResults;
+  let stopPreview;
+
+  function navigation(total,preview,page){
+    if(preview){
+      return total>previewSize ? '<div class="search-all-wrap"><button type="button" class="search-all" data-search-page="1">전체보기 ('+total.toLocaleString('ko-KR')+'개)</button></div>' : '';
+    }
+    const pages=Math.ceil(total/pageSize);
+    if(pages<=1)return '';
+    return '<nav class="gs-pages" aria-label="검색 결과 페이지">'+
+      (page>1?'<button type="button" id="gsPrevious" class="gs-filter" data-search-page="'+(page-1)+'">이전 결과</button>':'')+
+      (mobile?.matches?'<span>'+page+' / '+pages+'</span>':'')+
+      (page<pages?'<button type="button" id="gsMore" class="gs-filter" data-search-page="'+(page+1)+'">다음 결과</button>':'')+'</nav>';
+  }
+  async function render(requestedPage=0){
+    stopPreview?.();stopPreview=null;
+    const preview=mobile?.matches && !requestedPage;
+    const page=requestedPage || 1;
+    const first=(page-1)*pageSize, limit=preview?previewSize:pageSize;
     const own=++version,q=input.value.trim();
     if(!q){window.CardSearchClient?.cancel('global');list.replaceChildren();count.textContent='';return}
-    if(!keepScroll){list.replaceChildren();list.scrollTop=0;}
+    list.replaceChildren();list.scrollTop=0;
+    list.classList?.toggle('gs-grid',!!mobile?.matches && !preview);
     count.textContent='검색 중...';
     try{
       if(language!=='ja' && window.AppRouteLoader){
@@ -179,7 +275,7 @@
       // Japanese search uses one prepared snapshot; it must not wait for portfolio,
       // full metadata, grade history or display-name enrichment on this thread.
       const japanese=language==='ja'&&window.CardSearchClient
-        ? await CardSearchClient.search(q,{category,limit:30,offset:visible-30}) : null;
+        ? await CardSearchClient.search(q,{category,limit,offset:first}) : null;
       if(japanese?.cancelled)return;
       const chinese=language==='zh-CN' ? await ChineseCatalog.search(q,category) : null;
       let english=null;
@@ -211,9 +307,9 @@
       const matched=plan?.type ? [...unique.values()].filter(c=>JapaneseCatalog.acceptsQuery(c,plan)) : [...unique.values()];
       const results=(!japanese&&language==='ja'&&window.PromoSearch ? PromoSearch.filterCodeQuery(matched,q) : matched);
       const total=japanese ? japanese.total : results.length;
-      const first=visible-30,shown=japanese?results:results.slice(first,visible);
-      count.textContent=total ? total+'개 결과 · '+(first+1)+'–'+Math.min(visible,total)+' 표시' : '';
-      list.innerHTML=shown.length ? shown.map(c=>{
+      const shown=japanese?results:results.slice(first,first+limit);
+      count.textContent=total ? total+'개 결과 · '+(first+1)+'–'+(first+shown.length)+' 표시' : '';
+      const markup=rows=>rows.map(c=>{
         const safe=escapeHtml;
         if(c.marketReport)return '<a class="gs-row" data-kind="card" href="/?set=EN-DLR&amp;card=me06-141#cardinfo"><img class="gs-thumb" alt="" src="https://assets.pokemon.com/static-assets/content-assets/cms2/img/cards/web/ME06/ME06_EN_141.png"><div><div class="gs-name">메가레쿠쟈 ex · PSA 10</div><div class="gs-meta">영판 · Delta Reign · 141/103</div></div><span class="gs-price">약 +981%<small style="display:block">11.30 기준</small></span></a>';
         if(c.language==='en') {
@@ -230,16 +326,31 @@
         const href=c.href||(window.JapaneseCatalog ? JapaneseCatalog.href(c) : '#price/'+encodeURIComponent(c.id));
         const label=c._catalogue && !c.productId ? (c.kind==='box'?'수록 목록':'카드 정보') : price;
         return '<a class="gs-row" data-id="'+safe(c.id)+'" data-kind="'+c.kind+'" href="'+safe(href)+'">'+image+'<div style="min-width:0"><div class="gs-name" title="'+safe(c.displayName+' / '+c.name)+'">'+safe(c.displayName)+'</div><div class="gs-meta" title="'+safe(c.setName)+'">'+(c.kind==='box'?'박스':'카드')+' · '+safe(c.setName)+(c._catalogue&&c.number?' · '+safe(c.number):'')+'</div></div><span class="gs-price" data-live-card-price="'+safe(c.id)+'"><span data-card-price-main>'+label+'</span>'+(c.cardType==='DON'?'<small data-card-price-origin style="display:block;font-size:11px;color:var(--ink-mute)">'+(Number(c.minPrice)>0?safe(fmtOrig(c.minPrice,c.currency)):'')+'</small>':'')+'</span></a>';
-      }).join('')+'<nav class="gs-pages" aria-label="검색 결과 페이지">'+(first>0?'<button id="gsPrevious" class="gs-filter">이전 결과</button>':'')+(total>visible?'<button id="gsMore" class="gs-filter">다음 결과</button>':'')+'</nav>' : '<div class="gs-state">“'+escapeHtml(q)+'” 검색 결과가 없습니다.<br>이름이나 세트코드, 상품 ID를 확인해주세요.</div>';
-      window.CardThumbnails?.apply(list);
-      watchSearchArtwork();
-      if(language==='ja')window.CardCatalogRepairs?.hydratePrices?.(list,shown,{formatKrw:fmtKrw,formatOrig:fmtOrig,isCurrent:()=>own===version&&!modal.hidden});
+      }).join('');
+      const current=()=>own===version&&!modal.hidden;
+      const decorate=(host,rows)=>{
+        window.CardThumbnails?.apply(host);
+        watchSearchArtwork(host);
+        if(language==='ja')window.CardCatalogRepairs?.hydratePrices?.(host,rows,{formatKrw:fmtKrw,formatOrig:fmtOrig,isCurrent:current});
+      };
+      const stream=preview && shown.length && total>shown.length && list.addEventListener;
+      list.innerHTML=shown.length ? (stream?'':markup(shown))+navigation(total,preview,page) : '<div class="gs-state">“'+escapeHtml(q)+'” 검색 결과가 없습니다.<br>이름이나 세트코드, 상품 ID를 확인해주세요.</div>';
+      if(list.dataset)list.dataset.query=q;
+      if(requestedPage)list.querySelector('.gs-row')?.focus({preventScroll:true});
+      if(stream){
+        stopPreview=continuousResults(list,{
+          firstRows:shown,total,markup,decorate,current,
+          load:(offset,limit)=>japanese ? CardSearchClient.search(q,{category,offset,limit})
+            : {results:results.slice(offset,offset+limit),total},
+          progress:(end,n)=>{count.textContent=n+'개 결과 · 1–'+end+' 표시'}
+        });
+      }else decorate(list,shown);
     }catch(error){if(own!==version||modal.hidden)return;list.innerHTML='<div class="gs-state">검색 데이터를 불러오지 못했어요.<br>검색 버튼을 눌러 다시 시도해주세요.</div>';count.textContent=''}
   }
   function open(query=''){
     if(!modal)build();
     opener=document.activeElement?.id==='globalSearch' ? document.getElementById('mobileSearchToggle') : document.activeElement;
-    composing=false;clearTimeout(timer);category='all';visible=30;
+    composing=false;clearTimeout(timer);category='all';
     modal.querySelectorAll('.gs-filter[data-kind]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.kind==='all')));
     input.placeholder=placeholder();
     if(modal.hidden){modal._previousOverflow=document.body.style.overflow;modal._previousHtmlOverflow=document.documentElement.style.overflow}
@@ -249,7 +360,7 @@
     render();
     if(innerWidth>768)input.focus({preventScroll:true});else modal.querySelector('#gsClose').focus({preventScroll:true});
   }
-  function close(){window.CardSearchClient?.cancel('global');
+  function close(){stopPreview?.();stopPreview=null;window.CardSearchClient?.cancel('global');
     if(!modal||modal.hidden)return;
     version++;clearTimeout(timer);modal.hidden=true;document.body.style.overflow=modal._previousOverflow||'';document.documentElement.style.overflow=modal._previousHtmlOverflow||'';opener?.focus?.({preventScroll:true});
   }

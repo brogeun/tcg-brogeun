@@ -28,10 +28,11 @@ const manifest={schemaVersion:1,sets:[
   {code:'PROMO',name:'배포 프로모 카드',category:'promotion'},
   {code:'LIMITED',name:'프리미엄 카드 컬렉션',category:'limited_product'},
 ]};
-function fixture({fetchManifest=async()=>manifest,expireManifest=false}={}){
+function fixture({mobile=false,fetchManifest=async()=>manifest,expireManifest=false}={}){
 let manifestCalls=0;
 const context={
   console,URLSearchParams,setTimeout:(fn,delay)=>expireManifest&&delay===5000 ? (queueMicrotask(fn),undefined) : setTimeout(fn,delay),clearTimeout,innerWidth:1440,
+  matchMedia:()=>({matches:mobile,addEventListener(){}}),
   document:{getElementById:()=>null},addEventListener(){},
   _ALL_CARDS_INDEX:products,_SEARCH_ALIASES:{},CARDINFO:sets,
   async fetch(url){assert.equal(url,'/data/onepiece-official-manifest.json');manifestCalls++;return {ok:true,json:fetchManifest};},
@@ -61,12 +62,31 @@ vm.runInContext(source.replace(/\}\)\(\);\s*$/,
   'window.__searchModalTest={ensureData,normalized,setHosts(hosts){modal=hosts.modal;input=hosts.input;list=hosts.list;count=hosts.count;category=hosts.category||"all";},render};})();'),context);
 const api=context.__searchModalTest;
 async function search(query,category='all'){
-  const hosts={modal:{hidden:false},input:{value:query},list:{innerHTML:'',scrollTop:0,replaceChildren(){this.innerHTML=''}},count:{textContent:''},category};
+  const hosts={modal:{hidden:false},input:{value:query},list:{innerHTML:'',scrollTop:0,querySelector:()=>null,replaceChildren(){this.innerHTML=''}},count:{textContent:''},category};
   api.setHosts(hosts);await api.render();return hosts;
 }
 return {context,api,search,manifestCalls:()=>manifestCalls};
 }
 (async()=>{
+  const phone=fixture({mobile:true});
+  let total=10;
+  phone.context.CardSearchClient={async search(q,{limit,offset}){
+    return {total,results:Array.from({length:Math.min(total-offset,limit)},(_,i)=>({
+      id:String(i+offset),name:q,displayName:q,kind:'card',setName:'test',href:'#price/'+(i+offset)
+    }))};
+  }};
+  const small=await phone.search('피카츄');
+  assert.doesNotMatch(small.list.innerHTML,/전체보기/);
+  total=31;
+  const large=await phone.search('리자몽');
+  assert.match(large.list.innerHTML,/전체보기/);
+  assert.equal(large.list.innerHTML.match(/class="gs-row"/g).length,10);
+  await phone.api.render(1);
+  assert.equal(large.list.innerHTML.match(/class="gs-row"/g).length,30);
+  assert.match(large.list.innerHTML,/data-id="0"/);
+  await phone.api.render(2);
+  assert.equal(large.list.innerHTML.match(/class="gs-row"/g).length,1);
+  assert.match(large.list.innerHTML,/data-id="30"/);
   let resolveManifest;
   const pendingManifest=new Promise(resolve=>{resolveManifest=resolve});
   const {context,api,search,manifestCalls}=fixture({fetchManifest:()=>pendingManifest});

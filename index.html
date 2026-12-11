@@ -718,7 +718,7 @@ input, select, textarea {
 input:focus, select:focus { outline: none; border-color: var(--accent); }
 .form-row { margin-bottom: 14px; }
 </style>
-<link rel="stylesheet" href="/assets/search-modal.css?v=20261103-search1">
+<link rel="stylesheet" href="/assets/search-modal.css?v=20261211-scroll10">
 <link rel="stylesheet" href="/assets/home-minigames.css?v=20260907-4">
 <link rel="stylesheet" href="/assets/home-discovery.css?v=20260908-compact4">
 <link rel="stylesheet" href="/assets/app-shell.css?v=20261030-latest-sidebar1">
@@ -4669,6 +4669,7 @@ function renderSearchResults(results, query) {
 // 검색 입력 핸들러 (debounced) — 카드 시세 페이지 + 홈 hero 모두 지원
 let _SEARCH_TIMER = null;
 let _SEARCH_PREVIEW_REQUEST = 0;
+let stopPricePreview;
 const _SEARCH_COMPOSING = new WeakSet();
 function scheduleCardSearchPreview(e) {
   const isPrice = e.target.id === 'cardSearchInput';
@@ -4680,6 +4681,7 @@ function scheduleCardSearchPreview(e) {
   const clearButton = document.getElementById(clearId);
   if (clearButton) clearButton.style.display = q ? 'block' : 'none';
   clearTimeout(_SEARCH_TIMER);
+  stopPricePreview?.();stopPricePreview=null;
   const request = ++_SEARCH_PREVIEW_REQUEST;
   if (e.isComposing || _SEARCH_COMPOSING.has(e.target)) return;
   if (!q.trim()) {
@@ -4690,17 +4692,21 @@ function scheduleCardSearchPreview(e) {
   _SEARCH_TIMER = setTimeout(async () => {
     const current = () => request === _SEARCH_PREVIEW_REQUEST && e.target.value === q && document.body.dataset.page === (isPrice ? 'price' : 'home');
     try {
-      let results;
+      const compact = isPrice && window.matchMedia?.('(max-width: 768px)').matches;
+      const limit = compact ? 10 : 30;
+      let results, total;
       if (window.CardSearchClient) {
-        const response = await window.CardSearchClient.search(q, {limit:30, lane:'price-preview'});
+        const response = await window.CardSearchClient.search(q, {limit, lane:'price-preview'});
         if (response.cancelled || !current()) return;
         results = response.results;
+        total = response.total;
       } else {
         await loadCardSearchData();
         if (!current()) return;
-        results = searchCards(q);
+        results = searchCards(q, compact ? Infinity : limit);
+        total = results.length;
       }
-      renderSearchResultsTo(resultsId, results, q);
+      renderSearchResultsTo(resultsId, results.slice(0, limit), q, compact && total > limit, total, current, results);
     } catch (error) {
       if (!current()) return;
       const results = document.getElementById(resultsId);
@@ -4769,6 +4775,7 @@ function togglePriceSearchMode(hideMain) {
 
 // 검색 결과를 priceGrid 의 큰 카드 형식으로 렌더링
 function cancelPriceSearch() {
+  stopPricePreview?.();stopPricePreview=null;
   renderPriceSearchAsGrid.generation = (renderPriceSearchAsGrid.generation || 0) + 1;
   renderPriceSearchAsGrid.results = null;
   _SEARCH_PREVIEW_REQUEST++;
@@ -4876,7 +4883,7 @@ function renderPriceSearchAsGrid(results, query, requestedPage = 1, pageData = n
 }
 
 // 결과 렌더 — 두 위치 모두 지원
-function renderSearchResultsTo(targetId, results, query) {
+function renderSearchResultsTo(targetId, results, query, showAll = false, total, current, localRows) {
   const box = document.getElementById(targetId);
   if (!box) return;
   if (!query) { box.style.display = 'none'; return; }
@@ -4885,7 +4892,7 @@ function renderSearchResultsTo(targetId, results, query) {
     box.style.display = 'block';
     return;
   }
-  box.innerHTML = results.map(c => {
+  const markup = rows => rows.map(c => {
     const brandLabel = window.TCGGameRegistry?.label(c.brand) || 'TCG';
     const priceText = Number(c.minPrice)>0 ? fmtKrw(c.minPrice,c.currency) : '시세 없음';
     return `
@@ -4905,7 +4912,40 @@ function renderSearchResultsTo(targetId, results, query) {
       </div>
     </div>`;
   }).join('');
+  const stream = showAll && window.continuousSearchResults;
+  box.innerHTML = stream ? '' : markup(results);
+  if (showAll) {
+    const footer = document.createElement('div');
+    footer.className = 'search-all-wrap';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'search-all';
+    button.textContent = '전체보기 (' + total.toLocaleString('ko-KR') + '개)';
+    button.onclick = () => {
+      const input = document.getElementById('cardSearchInput');
+      if (input?.value !== query || _SEARCH_COMPOSING.has(input)) return;
+      input.blur();
+      runPriceSearch(query);
+      document.getElementById('priceStatus')?.scrollIntoView({block:'start'});
+    };
+    footer.append(button);
+    box.append(footer);
+  }
   box.style.display = 'block';
+  box.scrollTop = 0;
+  if (stream) {
+    const active = () => current() && box.style.display !== 'none';
+    stopPricePreview = stream(box, {
+      firstRows:results, total, markup, current:active,
+      load:(offset,limit) => window.CardSearchClient
+        ? window.CardSearchClient.search(query,{offset,limit,lane:'price-preview'})
+        : {results:localRows.slice(offset,offset+limit),total},
+      decorate:(host,rows) => window.CardCatalogRepairs?.hydratePrices?.(host,rows,{
+        formatKrw:fmtKrw,formatOrig:fmtOrig,isCurrent:active
+      })
+    });
+    return;
+  }
   window.CardCatalogRepairs?.hydratePrices?.(box,results,{formatKrw:fmtKrw,formatOrig:fmtOrig,
     isCurrent:()=>box.style.display!=='none'&&document.getElementById(targetId==='homeSearchResults'?'homeSearchInput':'cardSearchInput')?.value.trim()===query.trim()});
 }
@@ -11520,7 +11560,7 @@ if(window.CardThumbnails){
 
 // </script>
 <script src="/assets/promo-search.js?v=20261013-promo1"></script>
-<script src="/assets/search-modal.js?v=20261113-hubperf-r1"></script>
+<script src="/assets/search-modal.js?v=20261211-scroll10"></script>
 
 <!-- TCGHUB_CHIIKAWA_START -->
 <!-- TCGHUB_CHIIKAWA_END -->

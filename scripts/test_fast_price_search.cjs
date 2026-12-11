@@ -84,6 +84,15 @@ const rows = (offset, length=60) => Array.from({length},(_,i)=>({id:'JP:ONEPIECE
   input.value='';ime.fire('input',{target:input});await ime.flushTimers();
   assert.equal(ime.elements.get('cardSearchResults').style.display,'none');
   assert.equal(ime.calls.length,1,'Clearing search cannot schedule stale empty work');
+  for (const total of [10,11,414]) {
+    const phone=harness(async(q,o)=>({results:rows(0,Math.min(total,o.limit)),total}));
+    phone.ctx.window.matchMedia=()=>({matches:true});
+    phone.fire('input',{target:{id:'cardSearchInput',value:'리자몽'}});
+    await phone.flushTimers();
+    assert.equal(phone.calls[0].options.limit,10);
+    assert.equal(phone.previews[0][1].length,10);
+    assert.equal(phone.previews[0][3],total>10);
+  }
   const linked=harness(async()=>({results:rows(1,1),total:1}));
   let initialLoads=0;
   linked.ctx.initPrice=()=>{initialLoads++;return Promise.resolve();};

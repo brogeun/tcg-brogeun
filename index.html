@@ -2575,7 +2575,7 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
 <script src="/assets/news-detail.js?v=20260908-links1"></script>
 <link rel="stylesheet" href="/assets/card-favorites.css?v=20260907-favorites1">
 <script src="/assets/card-search-client.js?v=20261113-search-pages1"></script>
-<script src="/assets/app-route-loader.js?v=20261113-cn-new-boxes2"></script>
+<script src="/assets/app-route-loader.js?v=20261211-en-back"></script>
 <script src="/assets/portfolio-summary-client.js?v=20261104-modular1"></script>
 <script src="/assets/card-thumbnails.js?v=20261113-hubperf-r1"></script>
 <script>
@@ -7488,6 +7488,7 @@ function restoreSetHistory(state) {
 
 async function showSetHistory(view) {
   activeSetEntry = true;
+  if (view.english) return window.EnglishCatalog.restoreHistory(view.english);
   const {setCode,setName,externalUrl} = view.set;
   if (view.offer) {
     _LAST_OPENED_SET = view.set;
@@ -7505,7 +7506,7 @@ window.openSetGrid = function(setCode, setName, externalUrl, restore = {}) {
   _LAST_OPENED_SET.focusIndex = restore.focusIndex;
   if (!restore.fromHistory && location.hash === '#cardinfo') {
     const current = history.state?.tcgSetView;
-    writeSetHistory({set:_LAST_OPENED_SET}, current?.set.setCode === setCode && current.cardIndex == null);
+    writeSetHistory({set:_LAST_OPENED_SET}, current?.set?.setCode === setCode && current.cardIndex == null);
   }
   return _origOpenSetGrid(setCode, setName, externalUrl, _LAST_OPENED_SET);
 };

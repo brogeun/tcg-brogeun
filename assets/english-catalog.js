@@ -129,13 +129,69 @@
     document.getElementById('encCardPages').innerHTML=pages(cardPage,total,'data-enc-card-page');document.getElementById('encCardCount').innerHTML=`총 ${active.cardCount} 카드 수록${q||cardRarities.length?` · ${cardRarities.length?'필터':'검색'} ${filtered.length}장`:''}<span>카드를 클릭하여 시세를 확인해보세요 · ${cardPage} / ${total} 페이지</span>`;
     window.CardRarityFilters?.mount(document.getElementById('encRarityFilters'),{cards:active.cards,selected:cardRarities,onChange(next){cardRarities=next;cardPage=1;cardScroll=0;setBody();const scroll=document.querySelector('#anyModal .enc-scroll');if(scroll)scroll.scrollTop=0;}});
   }
-  function setModal(restore=false){
-    const previous=currentCard;currentCard=null;
+  function setModal(restore=false,focusId=currentCard?.sourceId){
+    currentCard=null;
     panel(`${header()}<div class="ci-panel-info">${setImage(active,true)}<div class="ci-panel-copy"><span class="ci-brand pokemon">포켓몬 · 영판</span><p>${esc(active.displayCode||active.code)}</p><h3 id="encPanelTitle">${esc(active.name)}</h3><p>발매일: ${esc(active.release||'미정')}</p></div></div><div class="ci-panel-scroll enc-scroll"><div class="ci-rarity-summary"><div class="ci-panel-summary" id="encCardCount"></div><div id="encRarityFilters"></div></div><section class="mr-embedded" id="encUSSetMarket" aria-label="미국 밀봉상품 참고가"></section><label class="enc-search">카드 검색<input id="encCardSearch" type="search" placeholder="한글·영문 이름 또는 번호" value="${esc(cardQuery)}"></label><div class="set-card-grid" id="encCardGrid"></div></div><nav id="encCardPages" class="ci-panel-pages" aria-label="수록 카드 페이지 이동"></nav>`,'encPanelTitle');setBody();
-    window.MarketReferences?.mountEnglishSet(document.getElementById('encUSSetMarket'),{setCode:active.code});
-    if(restore){const scroll=document.querySelector('#anyModal .enc-scroll');if(scroll)scroll.scrollTop=cardScroll;Array.from(document.querySelectorAll('[data-enc-card]')).find(b=>b.dataset.encCard===String(previous?.sourceId))?.focus({preventScroll:true});}
+    const market = window.MarketReferences?.mountEnglishSet(document.getElementById('encUSSetMarket'),{setCode:active.code});
+    if (!restore) return;
+    const scroll = document.querySelector('#anyModal .enc-scroll');
+    if (!scroll) return;
+    const savedTop = cardScroll;
+    scroll.style.overflowAnchor = 'none';
+    scroll.scrollTop = savedTop;
+    const initialTop = scroll.scrollTop;
+    // The market summary can increase the available scroll range after paint.
+    Promise.resolve(market).then(() => {
+      if (scroll.isConnected && scroll.scrollTop === initialTop) scroll.scrollTop = savedTop;
+      scroll.style.overflowAnchor = '';
+    });
+    Array.from(document.querySelectorAll('[data-enc-card]')).find(b=>b.dataset.encCard===String(focusId))?.focus({preventScroll:true});
   }
-  async function open(code,keep=false,cardId=null){
+  // A search has one history entry, independent of the number of keystrokes.
+  function saveView(replace, focusId=null, cardId=null) {
+    if (!active || location.hash !== '#cardinfo' || !window.writeSetHistory) return;
+    const modal = document.getElementById('anyModal');
+    const english = {
+      code:active.code, page, cardPage, cardQuery, cardRarities:[...cardRarities],
+      scrollTop:modal.querySelector('.enc-scroll')?.scrollTop || 0,
+      expanded:modal.classList.contains('ci-expanded'), focusId, cardId
+    };
+    window.writeSetHistory({english}, replace);
+  }
+
+  function restoreGrid(view) {
+    cardPage = view.cardPage;
+    cardQuery = view.cardQuery;
+    cardRarities = view.cardRarities.slice();
+    cardScroll = view.scrollTop;
+    document.getElementById('anyModal')?.classList.toggle('ci-expanded',view.expanded);
+    setModal(true, view.focusId);
+    if (view.cardId != null) detail(view.cardId,true);
+  }
+
+  function restoreHistory(view) {
+    language = 'en';
+    CI_TAB = 'pokemon';
+    page = view.page;
+    lastSetQuery = searchText(CI_QUERY);
+    if (active?.code !== view.code) return open(view.code,false,null,view);
+    request++;
+    if (!document.querySelector('#encLanguages [data-enc-language="en"].active')) renderCardInfo();
+    restoreGrid(view);
+  }
+
+  function searchWithinSet(value) {
+    if (value === cardQuery) return;
+    const starting = !cardQuery && !!value;
+    if (starting) saveView(true);
+    if (!value && window.history?.state?.tcgSetView?.english?.cardQuery && window.backFromSetView?.()) return;
+    cardQuery = value;
+    cardPage = 1;
+    setBody();
+    saveView(!starting);
+  }
+
+  async function open(code,keep=false,cardId=null,savedView=null){
     window.ChineseCatalog?.cancelPending?.();
     let presented=false;
     const token=++request,intent=Number(window._CI_USER_INTENT)||0,route=location.hash,search=location.search,run=routeRun();opener=document.activeElement;
@@ -148,7 +204,13 @@
       if(!current()||!document.getElementById('anyModal')?.classList.contains('open')||!document.getElementById('encPanelTitle'))return;
       const rarityCards=await window.CardRarityFilters?.enrich(data.cards,{brand:'pokemon-en',setCode:code})||data.cards;
       if(!current()||!document.getElementById('anyModal')?.classList.contains('open')||!document.getElementById('encPanelTitle'))return;
-      const reset=!keep||active?.code!==code;active={...data,cards:rarityCards};if(reset){cardPage=1;cardQuery='';cardRarities=[];cardScroll=0;}setModal();if(cardId)detail(cardId);
+      const reset=!keep||active?.code!==code;
+      active={...data,cards:rarityCards};
+      if (savedView) return restoreGrid(savedView);
+      if(reset){cardPage=1;cardQuery='';cardRarities=[];cardScroll=0;}
+      setModal();
+      saveView(false);
+      if(cardId)detail(cardId);
     }catch{
       if(!current())return;
       if(!presented){if(language==='en'&&CI_TAB==='pokemon')listError(document.getElementById('cardInfoList'),code,cardId);return;}
@@ -162,8 +224,13 @@
     const max=Math.max(...rows.map(r=>r.price)),min=Math.min(...rows.map(r=>r.price)),spread=max-min||Math.max(max*.1,100),vol=Math.max(...rows.map(r=>r.count)),x=i=>70+(duration?(Date.parse(rows[i].date)-start)/duration*480:240),y=r=>max===min?95:145-(r.price-min)/spread*100;
     return `<svg viewBox="0 0 580 204" role="img" aria-label="공개 판매 기록 날짜별 평균 가격과 기록 수"><path d="M65 45H555M65 145H555" stroke="#EDECE8" fill="none"/>${rows.map((r,i)=>`<rect x="${x(i)-6}" y="${180-r.count/vol*45}" width="12" height="${r.count/vol*45}" fill="#CFE8E5"><title>${r.date} · 공개 기록 ${r.count}건</title></rect>`).join('')}<polyline points="${rows.map((r,i)=>`${x(i)},${y(r)}`).join(' ')}" stroke="#087D7D" stroke-width="2" fill="none"/>${rows.map((r,i)=>`<circle cx="${x(i)}" cy="${y(r)}" r="3" fill="#087D7D"><title>${r.date} · 평균 ${money(r.price)} · ${r.count}건</title></circle>`).join('')}<g fill="#888780" font-size="11"><text x="5" y="47">${money(max)}</text><text x="5" y="147">${money(min)}</text><text x="65" y="198">${rows[0].date}</text>${rows.length>1?`<text x="555" y="198" text-anchor="end">${rows.at(-1).date}</text>`:''}</g></svg>`;
   }
-  function detail(id){
-    const c=active?.cards.find(c=>String(c.sourceId)===String(id));if(!c)return;cardScroll=document.querySelector('#anyModal .enc-scroll')?.scrollTop??cardScroll;currentCard=c;
+  function detail(id,restoring=false){
+    const c=active?.cards.find(c=>String(c.sourceId)===String(id));if(!c)return;
+    if (!restoring && !currentCard) {
+      saveView(true,c.sourceId);
+      saveView(false,c.sourceId,c.sourceId);
+    }
+    cardScroll=document.querySelector('#anyModal .enc-scroll')?.scrollTop??cardScroll;currentCard=c;
     const p=c.psa10,valid=validPrice(p),source=sourceURL(p),value=valid?money(p.sourcePriceCents):null;
     const sales=valid?(p.sales||[]).filter(s=>Number.isSafeInteger(s.priceCents)&&s.priceCents>0&&/^\d{4}-\d{2}-\d{2}$/.test(s.date||'')&&supportedSale(s.url)):[];
     const gradeNames=['PSA 10','PSA 9','미감정','BGS 10 BL','BGS 10 GL','BGS 9.5'];
@@ -189,7 +256,7 @@
   const originalRender=renderCardInfo,originalOpen=window.openSetGrid;
   renderCardInfo=function(){const onepieceFilters=document.getElementById('onepieceCategoryFilters');if(onepieceFilters)onepieceFilters.hidden=CI_TAB!=='onepiece';const list=document.getElementById('cardInfoList');if(list){list.classList.remove('enc-set-list');list.dataset.catalogLanguage=CI_TAB==='pokemon'?language:'';}if(language==='zh-CN'&&CI_TAB==='pokemon'){ensureLanguages();window.ChineseCatalog?.render();}else if(language==='en'&&CI_TAB==='pokemon')render();else{originalRender();addBoxPageJumps(list);ensureLanguages();}};
   window.openSetGrid=function(code,...args){if(code.startsWith('CN-'))return window.ChineseCatalog?.open(code,typeof args[0]==='string'?args[0]:args[1]||null);if(code.startsWith('EN-'))return open(code);request++;window.ChineseCatalog?.cancelPending?.();return originalOpen(code,...args);};
-  document.addEventListener('input',e=>{if(e.target.id==='encCardSearch'){cardQuery=e.target.value;cardPage=1;setBody();}});
+  document.addEventListener('input',e=>{if(e.target.id==='encCardSearch')searchWithinSet(e.target.value);});
   document.addEventListener('click',e=>{
     const b=e.target.closest('[data-enc-language],[data-enc-set],[data-enc-page],[data-enc-card-page],[data-enc-card],[data-enc-back],[data-enc-share],[data-enc-expand],[data-enc-close],[data-enc-retry-list],[data-enc-retry-set]');if(!b||b.disabled)return;e.preventDefault();e.stopPropagation();
     if(b.dataset.encLanguage){window.flushCardInfoSearch?.({render:false});request++;language=b.dataset.encLanguage;page=1;renderCardInfo();}
@@ -199,17 +266,17 @@
     else if(b.dataset.encPage){page=Number(b.dataset.encPage);render();document.getElementById('encLanguages').scrollIntoView({block:'start'});}
     else if(b.dataset.encCardPage){cardPage=Number(b.dataset.encCardPage);setBody();document.querySelector('.enc-scroll').scrollTop=0;}
     else if(b.dataset.encCard)detail(b.dataset.encCard);
-    else if(b.hasAttribute('data-enc-back'))setModal(true);
+    else if(b.hasAttribute('data-enc-back')){if(!window.backFromSetView?.())setModal(true);}
     else if(b.hasAttribute('data-enc-share'))share();
     else if(b.hasAttribute('data-enc-expand')){const on=document.getElementById('anyModal').classList.toggle('ci-expanded');b.setAttribute('aria-pressed',String(on));}
-    else if(b.hasAttribute('data-enc-close')){request++;closeAnyModal();}
+    else if(b.hasAttribute('data-enc-close')){request++;if(!window.backFromSetView?.())closeAnyModal();}
   },true);
   ensureLanguages();
   if(typeof CI_TAB!=='undefined'&&inCardInfo())renderCardInfo();
   const initialQuery=new URLSearchParams(initialRoute.search),initialCode=initialQuery.get('set');
-  if(initialCode?.startsWith('EN-')&&initialCurrent())void ensureData().then(()=>{
+  if(initialCode?.startsWith('EN-')&&!window.history?.state?.tcgSetView&&initialCurrent())void ensureData().then(()=>{
     if(!initialCurrent())return;language='en';CI_TAB='pokemon';renderCardInfo();open(initialCode,false,initialQuery.get('card'));
   }).catch(()=>{if(initialCurrent()){language='en';ensureLanguages();listError(document.getElementById('cardInfoList'),initialCode,initialQuery.get('card'));}});
   window.addEventListener?.('tcg:fx-updated',()=>{const modal=document.getElementById('anyModal');if(typeof CI_TAB!=='undefined'&&CI_TAB==='pokemon'&&language==='en'&&modal?.classList.contains('open')&&modal.querySelector('.enc-scroll,.enc-detail-scroll')){if(currentCard)detail(currentCard.sourceId);else setBody();}});
-  window.EnglishCatalog={art,quote,open,name,dailySales,historyHTML,setImage,imageSources,trustedSetImage,advanceSetImage,ensureData,ensureImages,cancelPending(){request++;}};
+  window.EnglishCatalog={art,quote,open,restoreHistory,name,dailySales,historyHTML,setImage,imageSources,trustedSetImage,advanceSetImage,ensureData,ensureImages,cancelPending(){request++;}};
 })();

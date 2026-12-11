@@ -6,7 +6,7 @@ const root=path.resolve(__dirname,'..');
 const indexPath=process.env.TCG_RARITY_INDEX||path.join(root,'index.html');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 class Element {
-  constructor(id=''){this.id=id;this.innerHTML='';this.textContent='';this.scrollTop=0;this.dataset={};this.hidden=false;}
+  constructor(id=''){this.id=id;this.innerHTML='';this.textContent='';this.scrollTop=0;this.style={};this.dataset={};this.hidden=false;}
   querySelectorAll(selector){
     if(selector!=='button[data-card-rarity]')return [];
     return [...this.innerHTML.matchAll(/data-card-rarity="([^"]*)"/g)].map(m=>({owner:this,dataset:{cardRarity:m[1]},disabled:false,focus(){},closest(){return this;}}));
@@ -27,7 +27,7 @@ function setup(kind){
   })),cardCount:64};
   const source=fs.readFileSync(path.join(root,'assets',kind.file),'utf8');
   const api={...R,mount(container,config){if(container)mounted.set(container.id,config);R.mount(container,config);}};
-  const ctx=vm.createContext({window:{CardRarityFilters:api},document,fixture,esc,normalize:s=>String(s||'').toLowerCase().replace(/\s+/g,''),searchText:s=>String(s||'').toLowerCase().replace(/\s+/g,''),
+  const ctx=vm.createContext({window:{CardRarityFilters:api},location:{hash:'#cardinfo'},document,fixture,esc,normalize:s=>String(s||'').toLowerCase().replace(/\s+/g,''),searchText:s=>String(s||'').toLowerCase().replace(/\s+/g,''),
     name:c=>c.name,art:()=>'',image:()=>'',imageHTML:()=>'',badges:()=>'',header:()=>'',toolbar:()=>'',icon:()=>'',setFactsHTML:()=>'',releaseHTML:()=>'',
     panel,present:panel,owns:()=>true,shell:()=>({querySelectorAll:()=>[]}),pages:(p,n)=>p+'/'+n,pagination:(p,n)=>p+'/'+n,pager:(p,n)=>p+'/'+n,
     variants:()=>'',boxMarket:()=>'',cardMarket:()=>'',variantName:c=>c.variant||'',validPrice:()=>false,sourceURL:()=>'',money:()=>null,supportedSale:()=>false,historyHTML:()=>'',rarityLabel:c=>c.rarity||'미확인',inclusionLabel:()=>'',sourceName:()=>'',
@@ -41,7 +41,7 @@ function setup(kind){
     code="let active=fixture,selected=null,page=1,query='',cardRarities=[],cardScroll=0;const PAGE_SIZE=18;"+between(source,'  function body(){','  async function open(');
   }else{
     code="let active=fixture,currentCard=null,cardPage=1,cardQuery='',cardRarities=[],cardScroll=0,linkNotice='';const cardsPerPage=18,CARDS_PER_PAGE=18;"+
-      between(source,'  function setBody(){','  async function open(')+between(source,'  function detail(id){','  async function share(');
+      between(source,'  function setBody(){','  async function open(')+between(source,'  function detail(','  async function share(');
   }
   if(kind.id==='enc')code="let setImageManifest=null;"+between(source,'  const SET_IMAGE_LABELS=','  function art(')+code;
   vm.runInContext(code,ctx,{filename:kind.file});

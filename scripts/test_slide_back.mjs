@@ -83,3 +83,56 @@ assert.equal(gridOpen,false);
 assert.equal(cursor,0);
 assert.equal(ui.window.backFromSetView(),false);
 console.log('PASS: Android and browser Back restore the tapped card, filters, page and current scroll before closing the grid');
+
+// Exercise the real English catalog with its own search input and detail buttons.
+const cards = Array.from({length:48}, (_, i) => ({sourceId:String(i), name:'Card '+i, number:i+'/83'}));
+const en = {code:'EN-TCG1169', language:'en', name:'Generations', cardCount:cards.length, cards};
+const listeners = {}, scroll = {scrollTop:0, style:{}};
+const elements = {anyModal:modal, encPanelTitle:{}, encCardGrid:{}, encCardPages:{}, encCardCount:{}};
+const query = ui.document.querySelector;
+let panelHTML, focused;
+Object.assign(modal, {
+  classList:{add(){}, toggle(){}, contains:key=>key==='open' && gridOpen},
+  querySelector:selector=>selector==='.enc-scroll' ? scroll : {setAttribute(){}, focus(){}}
+});
+Object.assign(ui.document, {
+  addEventListener(type,fn){listeners[type]=fn;},
+  getElementById:id=>elements[id],
+  querySelector:selector=>selector.endsWith('.enc-scroll') ? scroll : query(selector),
+  querySelectorAll:selector=>selector==='[data-enc-card]' ?
+    cards.map(c=>({dataset:{encCard:c.sourceId}, focus(){focused=c.sourceId;}})) : []
+});
+Object.assign(ui, {
+  window:ui, backFromSetView:ui.window.backFromSetView, URLSearchParams,
+  CI_TAB:'pokemon', CI_QUERY:'', renderCardInfo(){},
+  openAnyModal(markup){gridOpen=true;panelHTML=markup;scroll.scrollTop=0;},
+  fetch:async url=>({ok:true,json:async()=>url.includes('english-sets/') ? en :
+    {schemaVersion:1,sets:[en],names:{}}})
+});
+vm.runInContext(readFileSync(new URL('../assets/english-catalog.js',import.meta.url),'utf8'),ui);
+const tap = dataset=>listeners.click({target:{closest:()=>({dataset,hasAttribute:()=>false})}, preventDefault(){},stopPropagation(){}});
+const input = value=>listeners.input({target:{id:'encCardSearch',value}});
+await ui.EnglishCatalog.open(en.code);
+assert.equal(cursor,1);
+tap({encCardPage:'3'});
+scroll.scrollTop=100;
+for (const text of ['/','/8','/83']) input(text);
+assert.equal(cursor,2,'Typing a search adds only one step');
+tap({encCardPage:'2'});
+scroll.scrollTop=1478;
+tap({encCard:'26'});
+assert.equal(history.state.tcgSetView.english.cardId,'26');
+assert.ok(ui.backFromSetView());
+assert.ok(ui.restoreSetHistory(stateEntries[--cursor]));
+assert.match(panelHTML,/value="\/83"/);
+assert.match(elements.encCardPages.innerHTML,/aria-current="page">2</);
+assert.equal(scroll.scrollTop,1478);
+assert.equal(focused,'26');
+assert.ok(ui.restoreSetHistory(stateEntries[--cursor]));
+assert.match(panelHTML,/value=""/);
+assert.match(elements.encCardPages.innerHTML,/aria-current="page">3</);
+assert.equal(scroll.scrollTop,100);
+assert.ok(ui.restoreSetHistory(stateEntries[--cursor]));
+assert.equal(cursor,0);
+assert.equal(gridOpen,false);
+console.log('PASS: English card detail → search results → original set page → box list');

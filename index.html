@@ -1836,6 +1836,12 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
         .ci-redesign .page-title { font-size:22px; font-weight:700; color:#0D0D0D; }
         .ci-redesign .page-sub { font-size:12px; color:#888780; margin:8px 0 24px; }
         #cardInfoSearchWrap { width:min(560px,60%); margin-left:auto; margin-top:-76px; margin-bottom:32px; }
+        .ci-search-actions { display:flex; gap:8px; }
+        #cardInfoGlobalSearch { flex:1; min-width:0; justify-content:space-between; color:#666560; font:400 14px/20px Pretendard,sans-serif; }
+        #cardInfoFilterToggle { flex-shrink:0; font-size:13px; color:#55544f; padding:0 12px; }
+        #cardInfoFilterToggle[aria-expanded="true"] { color:#066666; border-color:#066666; background:#eef8f7; }
+        #cardInfoListFilter:not([hidden]) { margin-top:10px; }
+        .ci-search[hidden] { display:none; }
         .ci-search { display:flex; align-items:center; gap:8px; height:44px; padding:0 16px; border:1px solid #D9D8D3; border-radius:9999px; background:#fff; }
         .ci-search:focus-within { outline:2px solid #066666; outline-offset:2px; }
         .ci-search input { min-width:0; flex:1; border:0; outline:0; background:transparent; font:400 14px/20px Pretendard,sans-serif; }
@@ -1919,12 +1925,17 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
         <p class="page-sub">종목별 확장팩·수록 카드·참고 가격</p>
       </div>
 
-      <!-- 박스 검색 -->
+      <!-- 메인 통합 검색과 현재 목록 필터 -->
       <div id="cardInfoSearchWrap">
-        <div class="ci-search">
-          <input id="cardInfoSearchInput" aria-label="박스 이름 검색" placeholder="세트 이름·번호 검색 (예: 니케, M5, OP15)">
+        <div class="ci-search-actions">
+          <button type="button" class="ci-search" id="cardInfoGlobalSearch" aria-haspopup="dialog">
+            카드·박스 통합 검색 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+          </button>
+          <button type="button" class="ci-search" id="cardInfoFilterToggle" aria-controls="cardInfoListFilter" aria-expanded="false">목록 필터</button>
+        </div>
+        <div class="ci-search" id="cardInfoListFilter" hidden>
+          <input id="cardInfoSearchInput" aria-label="현재 목록 필터" placeholder="현재 목록에서 이름·번호로 찾기">
           <button id="cardInfoSearchClear" aria-label="검색어 지우기" style="display:none"><i data-lucide="x"></i></button>
-          <i data-lucide="search"></i>
         </div>
       </div>
 
@@ -7666,6 +7677,18 @@ document.addEventListener('click', e => {
 })();
 
 // 카드 정보 박스 검색
+document.getElementById('cardInfoGlobalSearch').addEventListener('click', () => {
+  window.openGlobalSearch();
+});
+document.getElementById('cardInfoFilterToggle').addEventListener('click', event => {
+  const filter = document.getElementById('cardInfoListFilter');
+  filter.hidden = !filter.hidden;
+  event.currentTarget.setAttribute('aria-expanded', String(!filter.hidden));
+  const input = document.getElementById('cardInfoSearchInput');
+  if (!filter.hidden) input.focus();
+  else if (input.value || CI_QUERY) document.getElementById('cardInfoSearchClear').click();
+});
+
 (function bindCardInfoSearch(){
   const input = document.getElementById('cardInfoSearchInput');
   const clear = document.getElementById('cardInfoSearchClear');

@@ -4669,7 +4669,6 @@ function renderSearchResults(results, query) {
 // 검색 입력 핸들러 (debounced) — 카드 시세 페이지 + 홈 hero 모두 지원
 let _SEARCH_TIMER = null;
 let _SEARCH_PREVIEW_REQUEST = 0;
-let stopPricePreview;
 const _SEARCH_COMPOSING = new WeakSet();
 function scheduleCardSearchPreview(e) {
   const isPrice = e.target.id === 'cardSearchInput';
@@ -4681,7 +4680,7 @@ function scheduleCardSearchPreview(e) {
   const clearButton = document.getElementById(clearId);
   if (clearButton) clearButton.style.display = q ? 'block' : 'none';
   clearTimeout(_SEARCH_TIMER);
-  stopPricePreview?.();stopPricePreview=null;
+  cancelPriceSearch.stopPreview?.();cancelPriceSearch.stopPreview=null;
   const request = ++_SEARCH_PREVIEW_REQUEST;
   if (e.isComposing || _SEARCH_COMPOSING.has(e.target)) return;
   if (!q.trim()) {
@@ -4775,7 +4774,7 @@ function togglePriceSearchMode(hideMain) {
 
 // 검색 결과를 priceGrid 의 큰 카드 형식으로 렌더링
 function cancelPriceSearch() {
-  stopPricePreview?.();stopPricePreview=null;
+  cancelPriceSearch.stopPreview?.();cancelPriceSearch.stopPreview=null;
   renderPriceSearchAsGrid.generation = (renderPriceSearchAsGrid.generation || 0) + 1;
   renderPriceSearchAsGrid.results = null;
   _SEARCH_PREVIEW_REQUEST++;
@@ -4935,7 +4934,7 @@ function renderSearchResultsTo(targetId, results, query, showAll = false, total,
   box.scrollTop = 0;
   if (stream) {
     const active = () => current() && box.style.display !== 'none';
-    stopPricePreview = stream(box, {
+    cancelPriceSearch.stopPreview = stream(box, {
       firstRows:results, total, markup, current:active,
       load:(offset,limit) => window.CardSearchClient
         ? window.CardSearchClient.search(query,{offset,limit,lane:'price-preview'})

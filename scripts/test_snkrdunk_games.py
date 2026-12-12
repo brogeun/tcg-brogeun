@@ -134,6 +134,25 @@ class QuoteTests(unittest.TestCase):
         text=quote_html(price=99999,cid='999')+quote_html(price=1000,cid='123')
         self.assertEqual(collector.parse_grade_chips(text,'123')['raw']['lowest_ask'],1000)
 
+    def test_split_flight_stream_uses_only_requested_product_variant_chips(self):
+        def section(cid, price):
+            chips = [{'conditionId': 18, 'hasListing': True, 'usedMinPrice': price, 'listingCount': 2},
+                     {'conditionId': 22, 'hasListing': False}, {'conditionId': 23, 'hasListing': False}]
+            return json.dumps(['$', '$L7b', None, {'apparelId': cid, 'chipsData': {'chips': chips}}])
+
+        stream = '5e:' + section(999, 99999) + '\n5f:' + section(123, 1000) + '\n'
+        split = stream.rindex('"conditionId"') + 4
+        page = ''.join('<script>self.__next_f.push(' + json.dumps([1, chunk]) + ')</script>'
+                       for chunk in [stream[:split], stream[split:]])
+        grades = collector.parse_grade_chips(page, '123')
+        self.assertEqual((grades['raw']['lowest_ask'], grades['raw']['currency'], grades['raw']['active_count']),
+                         (1000, 'JPY', 2))
+        self.assertNotIn('lowest_ask', grades['psa10'])
+        with self.assertRaises(collector.CollectionError):
+            collector.parse_grade_chips(page, '321')
+        with self.assertRaises(collector.CollectionError):
+            collector.parse_grade_chips(page + quote_html(price=9999), '123')
+
     def test_chart_empty_is_valid_no_trades_and_malformed_rejected(self):
         self.assertEqual(collector.parse_chart({'points':[]}), [])
         self.assertEqual(collector.parse_chart({'points':[[1000,0],[2000,200]]}), [[2000,200]])
@@ -278,6 +297,10 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(row['grades'],old['grades'])
         self.assertEqual(row['gradeCheckedAt'],old['gradeCheckedAt'])
         self.assertEqual(row['gradeStatus'],'previous-retained-after-error')
+        result = json.loads((self.data/'snkrdunk-games.json').read_bytes())['collection']
+        self.assertEqual((result['gradeChecks'], result['gradeFailures'], result['status']),
+                         (0, 1, 'checkpointed-partial'))
+
 
     def test_budget_checkpoints_without_redating_old_quotes(self):
         old=collector.normalize_product(listing(), 'union_arena', 'card', NOW, None)

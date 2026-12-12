@@ -12,6 +12,21 @@ class DiscoveryTests(unittest.TestCase):
   old={'schemaVersion':1,'source':'mercari','references':[{'itemId':'m11111111111','observedAt':'2026-11-01T01:00:00Z','price':{'amount':100},'saleStatus':'active'}]}
   fresh={'updatedAt':'2026-11-01T02:00:00Z','references':[{'itemId':'m11111111111','lastAttemptAt':'2026-11-01T02:00:00Z','fetchStatus':'error','lastError':'HTTP 403'}],'coverage':{}}
   row=m.merge_references(old,fresh)['references'][0];self.assertEqual(row['price']['amount'],100);self.assertEqual(row['observedAt'],'2026-11-01T01:00:00Z');self.assertTrue(row['stale']);self.assertEqual(row['saleStatus'],'unknown');self.assertFalse(row['valuationEligible'])
+ def test_only_latest_matched_and_recent_verified_quotes_survive_merge(self):
+  item='m11111111111'
+  row={'itemId':item,'verification':'verified_exact','observedAt':'2026-12-11T00:00:00Z','saleStatus':'active','fetchStatus':'ok','stale':False}
+  previous={'references':[row],'verifiedQuotes':[row]}
+  def batch(when,rows,quotes):
+   return {'updatedAt':when,'references':rows,'verifiedQuotes':quotes,'coverage':{'fetchedCount':len(rows)}}
+  self.assertEqual(m.merge_references({},batch(row['observedAt'],[row],[row]))['verifiedQuotes'],[row])
+  self.assertEqual(m.merge_references(previous,batch('2026-12-12T00:00:00Z',[],[]))['verifiedQuotes'],[row])
+  self.assertEqual(m.merge_references(previous,batch('2026-12-15T00:00:00Z',[],[]))['verifiedQuotes'],[])
+  changed={**row,'observedAt':'2026-12-12T00:00:00Z','verification':'unverified','saleStatus':'unknown'}
+  failed={'itemId':item,'lastAttemptAt':'2026-12-12T00:00:00Z','fetchStatus':'error'}
+  for updated in (changed, failed):
+   merged=m.merge_references(previous,batch('2026-12-12T00:00:00Z',[updated],[]))
+   self.assertEqual(merged['verifiedQuotes'],[])
+   self.assertEqual(merged['coverage']['verifiedQuoteCount'],0)
  def test_watchlist_keeps_manual_urls_and_only_canonical_original_urls(self):
   def row(i):return {'itemId':'m'+str(i).zfill(11),'sourceUrl':'https://jp.mercari.com/item/m'+str(i).zfill(11),'game':'onepiece'}
   x=m.combine_watchlist([row(1)], [row(i)for i in range(2,110)]+[{'itemId':'m99999999999','sourceUrl':'https://evil.test/item/m99999999999'}], [row(111)], maximum=100)

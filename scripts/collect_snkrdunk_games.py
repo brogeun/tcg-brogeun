@@ -275,11 +275,44 @@ def collect_listing(client, brand, kind, basis, per_page=100, max_pages=2000, st
             continue
     return found, {'complete': False, 'pages': last_page, 'startedPage': start_page, 'terminal': 'page-budget', 'outOfScope': out_of_scope}
 
+def flight_grade_chips(text, expected_id):
+    """Read the ID-bound variant selector in the Japanese product page's Flight stream."""
+    chunks = []
+    for script in re.finditer(r'<script[^>]*>\s*self\.__next_f\.push\((.*?)\)\s*;?\s*</script>', text, re.S):
+        try:
+            chunk = json.loads(script[1])
+        except ValueError:
+            continue
+        if isinstance(chunk, list) and len(chunk) == 2 and chunk[0] == 1 and isinstance(chunk[1], str):
+            chunks.append(chunk[1])
+    # A React model row can span several script chunks. Read only direct
+    # component props, so unrelated products and product-wide minima are ignored.
+    for row in ''.join(chunks).split('\n'):
+        if '"chipsData"' not in row:
+            continue
+        row_id, _, model = row.partition(':')
+        if not re.fullmatch(r'[0-9a-fA-F]+', row_id):
+            continue
+        try:
+            element = json.loads(model)
+        except ValueError:
+            continue
+        if not isinstance(element, list) or len(element) != 4 or element[0] != '$':
+            continue
+        props = element[3]
+        if not isinstance(props, dict) or str(props.get('apparelId')) != str(expected_id):
+            continue
+        data = props.get('chipsData')
+        if isinstance(data, dict) and isinstance(data.get('chips'), list):
+            yield from data['chips']
+
+
 def parse_grade_chips(text, expected_id=None):
     checked, output = set(), {}
     by_condition = {value: key for key, value in CONDITIONS.items()}
     records = []
     if expected_id is not None:
+        records.extend(flight_grade_chips(text, expected_id))
         wanted = f'/v2/products/{expected_id}/size-chips'
         for script in re.findall(r'<script[^>]*>([\s\S]*?)</script>', text, re.I):
             if 'size-chips' not in script or '.push(' not in script:
@@ -667,7 +700,8 @@ def run(args, client=None):
                 summary['historyFailures'] += 1
             if index % args.checkpoint_every == 0:
                 publish(data_dir, products, streams, chosen, summary, not args.no_shared, getattr(args, 'merge_new_search', False))
-        summary['status'] = 'checkpointed-partial' if summary.get('gradePhaseStatus') or summary['listingFailures'] else 'completed-requested-budgets'
+        partial = summary.get('gradePhaseStatus') or any(summary[key] for key in ('gradeFailures', 'historyFailures', 'listingFailures'))
+        summary['status'] = 'checkpointed-partial' if partial else 'completed-requested-budgets'
     except (BudgetExhausted, SourceStopped) as error:
         stopped = error
         summary.update(status='checkpointed-partial', stoppedReason=str(error))

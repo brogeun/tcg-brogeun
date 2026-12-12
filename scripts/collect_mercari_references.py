@@ -9,6 +9,7 @@ paid service, or automatic search-discovery API is used.
 from __future__ import annotations
 
 import argparse
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -60,6 +61,12 @@ class PublicListingHTML(HTMLParser):
         self.skip = 0
         self.title_parts: list[str] = []
         self.in_title = False
+        self.ld_buffer = None
+        self.products = []
+        self.in_heading = False
+        self.heading_parts = []
+        self.listing_header: list[str] = []
+        self.in_listing_header = False
         self.visible_parts: list[str] = []
         self.current_button: list[str] | None = None
         self.buttons: list[str] = []
@@ -67,29 +74,60 @@ class PublicListingHTML(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag == "script" and not self.skip and attrs.get("type", "").lower() == "application/ld+json":
+            self.ld_buffer = []
         if tag in {"script", "style", "template"}:
             self.skip += 1
         if tag == "meta":
             self.meta[attrs.get("name") or attrs.get("property") or ""] = attrs.get("content", "")
         if tag == "title":
             self.in_title = True
+        if tag == "h1" and not self.skip:
+            self.in_heading = True
+            self.heading_parts = []
+        if tag in {"h2", "h3"} or self.in_recommendations:
+            self.in_listing_header = False
         if tag == "button" and not self.skip and not self.in_recommendations:
             self.current_button = []
 
     def handle_endtag(self, tag):
+        if tag == "script" and self.ld_buffer is not None:
+            try:
+                document = json.loads("".join(self.ld_buffer))
+                nodes = document if isinstance(document, list) else [document]
+                for node in nodes:
+                    if isinstance(node, dict):
+                        candidates = [node] + (node["@graph"] if isinstance(node.get("@graph"), list) else [])
+                        self.products.extend(x for x in candidates if isinstance(x, dict) and x.get("@type") == "Product")
+            except (ValueError, RecursionError):
+                pass
+            self.ld_buffer = None
         if tag in {"script", "style", "template"}:
             self.skip = max(0, self.skip - 1)
         if tag == "title":
             self.in_title = False
+        if tag == "h1" and self.in_heading:
+            self.in_heading = False
+            source_title = self.meta.get("og:title") or "".join(self.title_parts)
+            source_title = re.sub(r"\s*(?:by メルカリ|- メルカリ)$", "", source_title).strip()
+            self.in_listing_header = not self.in_recommendations and "".join(self.heading_parts).strip() == source_title
         if tag == "button" and self.current_button is not None:
             self.buttons.append("".join(self.current_button).strip())
             self.current_button = None
 
     def handle_data(self, data):
+        if self.ld_buffer is not None:
+            self.ld_buffer.append(data)
+        if self.in_heading and not self.skip:
+            self.heading_parts.append(data)
         if self.in_title:
             self.title_parts.append(data)
         if not self.skip and data.strip():
             self.visible_parts.append(data.strip())
+            if data.strip() in {"商品の説明", "商品の情報", "コメント"}:
+                self.in_listing_header = False
+            if self.in_listing_header and not self.in_recommendations:
+                self.listing_header.append(data.strip())
             if "この商品を見ている人におすすめ" in data:
                 self.in_recommendations = True
             if self.current_button is not None:
@@ -155,22 +193,57 @@ def parse_listing(html: str, item: dict[str, Any], observed_at: str) -> dict[str
     if not title:
         raise ValueError("Original HTML did not contain a listing title")
     visible = "\n".join(parser.visible_parts).split("この商品を見ている人におすすめ", 1)[0]
-    details = visible.split("商品の説明", 1)[1].split("出品者", 1)[0] if "商品の説明" in visible else ""
+    details = visible.split("商品の説明", 1)[1].partition("\n出品者\n")[0] if "商品の説明" in visible else ""
     identity = infer_identity(title, details)
     buttons = {re.sub(r"\s+", "", normalize(button)) for button in parser.buttons}
-    sold, active = "売り切れました" in buttons, "購入手続きへ" in buttons
+    public_labels = set(parser.listing_header)
+    labels = buttons | public_labels
+    sold, active = "売り切れました" in labels, "購入手続きへ" in labels
     status = "sold" if sold and not active else "active" if active and not sold else "unknown"
+    status_evidence = None
+    if status != "unknown":
+        label = "売り切れました" if sold else "購入手続きへ"
+        status_evidence = "visible_product_button" if label in buttons else "visible_product_header"
     raw_price = parser.meta.get("product:price:amount", "")
     amount = int(raw_price) if re.fullmatch(r"\d+", raw_price) else None
     currency = parser.meta.get("product:price:currency") or None
     if amount is None or amount <= 0 or not math.isfinite(amount) or currency != "JPY":
         raise ValueError("Original HTML did not contain a positive JPY listing price")
+    # Schema.org metadata must belong to this item and the same displayed JPY offer.
+    offer_states = set()
+    availability = {"InStock": "active", "SoldOut": "sold"}
+    for product in parser.products:
+        offers = product.get("offers")
+        for offer in (offers if isinstance(offers, list) else [offers]):
+            if not isinstance(offer, dict) or offer.get("@type") != "Offer":
+                continue
+            urls = [entry for entry in (product.get("url"), offer.get("url")) if entry]
+            if (not urls or any(url != item["sourceUrl"] for url in urls)
+                    or (product.get("sku") and product["sku"] != item["itemId"])
+                    or offer.get("priceCurrency") != currency or str(offer.get("price")) != str(amount)):
+                continue
+            token = re.fullmatch(r"https?://schema\.org/(InStock|SoldOut|OutOfStock|Discontinued)", str(offer.get("availability")))
+            if token:
+                offer_states.add(availability.get(token[1], "unavailable"))
+    if parser.meta.get("og:url") == item["sourceUrl"]:
+        meta_state = parser.meta.get("product:availability", "").strip().lower().replace("_", " ")
+        meta_states = {"in stock": "active", "sold out": "sold", "out of stock": "unavailable"}
+        if meta_state in meta_states:
+            offer_states.add(meta_states[meta_state])
+    if offer_states:
+        if sold or active:
+            disagree = any((value == "active" and sold) or (value != "active" and active) for value in offer_states)
+            if disagree:
+                status, status_evidence = "unknown", None
+        elif len(offer_states) == 1 and next(iter(offer_states)) in {"active", "sold"}:
+            status = next(iter(offer_states))
+            status_evidence = "item_scoped_public_offer"
     issues = [field + "_unknown" for field in ("game", "language", "setCode", "cardNumber", "variant", "grade", "quantity") if identity.get(field) is None]
     if status == "unknown":
         issues.append("sale_status_unknown")
     if identity["bundle"]:
         issues.append("bundle_not_single_card")
-    # Even complete seller claims are not a trusted canonical binding or an actual settlement record.
+    # A seller claim is provisional until the independent artwork review has matched.
     issues.append("canonical_identity_not_verified")
     return {
         "id": "mercari:" + item["itemId"], "itemId": item["itemId"], "sourceUrl": item["sourceUrl"],
@@ -179,7 +252,7 @@ def parse_listing(html: str, item: dict[str, Any], observed_at: str) -> dict[str
         "lastSuccessfulAt": observed_at, "lastAttemptAt": observed_at,
         "saleStatus": status, "soldAt": None,
         "priceBasis": "displayed_listing_price", "sourceCaptureKind": "public_html_metadata",
-        "statusEvidence": "visible_product_button" if status != "unknown" else None,
+        "statusEvidence": status_evidence,
         "verification": "unverified", "valuationEligible": False,
         "identity": identity,
         "matchHints": {"game": identity["game"] or item.get("game"), "cardNumbers": identity["cardNumbers"]},
@@ -192,12 +265,75 @@ def fetch_public_html(url: str, timeout: float) -> str:
         raise ValueError("Only canonical public jp.mercari.com/item/m... URLs are supported")
     request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html"})
     with build_opener(SameSourceRedirects()).open(request, timeout=timeout) as response:
-        if response.status != 200 or not valid_item_url(response.geturl()):
+        if response.status != 200 or response.geturl() != url:
             raise ValueError("Unexpected source response")
         raw = response.read(MAX_RESPONSE_BYTES + 1)
         if len(raw) > MAX_RESPONSE_BYTES:
             raise ValueError("Source response exceeded bounded download limit")
         return raw.decode("utf-8")
+
+
+def reviewed_artwork(row: dict, review: dict) -> bool:
+    """Bind this observation to its exact, independently reviewed, versioned listing photo."""
+    identity = row["identity"]
+    return (review.get("verification") == "visual-original-image-review"
+            and review.get("reviewStatus") == "verified-same-japanese-artwork-and-printed-number"
+            and review.get("language") == "ja"
+            and review.get("officialId", "").split("_")[0] == review.get("cardNumber") == identity["cardNumber"]
+            and review.get("itemId") == row["itemId"]
+            and review.get("sourceUrl") == row["sourceUrl"]
+            and review.get("marketName") == row["title"]
+            and review.get("marketImage") == row["imageUrl"]
+            and bool(re.fullmatch(r"[0-9a-f]{64}", review.get("marketSHA256", "")))
+            and bool(re.fullmatch(r"[0-9a-f]{64}", review.get("sourceSHA256", "")))
+            and identity["game"] in (None, "onepiece")
+            and identity["language"] in (None, "ja")
+            and identity["grade"] in (None, "raw")
+            and not identity["bundle"] and identity["quantity"] in (None, 1)
+            and re.fullmatch(r"P-\d{3}(?:_[a-z]\d+)?", review["officialId"]))
+
+
+def photo_digest(url: str, item_id: str, timeout: float) -> str:
+    parsed = urlparse(url)
+    if (parsed.scheme != "https" or parsed.netloc != "static.mercdn.net" or
+            parsed.path != f"/item/detail/orig/photos/{item_id}_1.jpg" or not parsed.query.isdigit()):
+        raise ValueError("Unexpected reviewed photo URL")
+    request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "image/*"})
+    with build_opener(NoPhotoRedirects()).open(request, timeout=timeout) as response:
+        body = response.read(4_000_001)
+        if response.status != 200 or len(body) > 4_000_000:
+            raise ValueError("Invalid reviewed photo response")
+        return hashlib.sha256(body).hexdigest()
+
+
+class NoPhotoRedirects(HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        return None
+
+
+def bind_review(row: dict, review: dict, timeout: float, digest) -> None:
+    if not reviewed_artwork(row, review):
+        return
+    try:
+        if digest(row["imageUrl"], row["itemId"], timeout) != review["marketSHA256"]:
+            return
+    except (OSError, ValueError):
+        return  # Keep the successfully observed price as a candidate.
+    row["verification"] = "verified_exact"
+    row["artworkReview"] = {"officialId": review["officialId"], "marketSHA256": review["marketSHA256"],
+                            "reviewedAt": review["reviewedAt"]}
+    row["identity"].update({"game": "onepiece", "language": "ja", "officialId": review["officialId"], "grade": "raw",
+                            "variant": review["officialId"], "setCode": review["cardNumber"].split("-")[0]})
+    row["issues"] = [issue for issue in row["issues"] if issue not in {
+        "game_unknown", "language_unknown", "variant_unknown", "setCode_unknown", "grade_unknown",
+        "canonical_identity_not_verified"}]
+
+
+def verified_listing(row: dict) -> bool:
+    return (row.get("verification") == "verified_exact" and row.get("saleStatus") in {"active", "sold"}
+            and row.get("fetchStatus") == "ok" and not row.get("stale")
+            and row.get("identity", {}).get("quantity") == 1 and not row["identity"].get("bundle")
+            and bool(row.get("statusEvidence")) and bool(row.get("artworkReview")))
 
 
 def load_watchlist(path: Path, max_items: int) -> list[dict[str, Any]]:
@@ -226,12 +362,16 @@ def load_watchlist(path: Path, max_items: int) -> list[dict[str, Any]]:
 
 
 def refresh(items: list[dict[str, Any]], previous: dict[str, Any], observed_at: str,
-            fetcher: Callable[[str, float], str] = fetch_public_html, timeout: float = 20) -> dict[str, Any]:
+            fetcher: Callable[[str, float], str] = fetch_public_html, timeout: float = 20,
+            *, reviews=None, digest=photo_digest) -> dict[str, Any]:
     old = {row.get("itemId"): row for row in previous.get("references", []) if isinstance(row, dict)}
 
     def collect(item):
         try:
-            return parse_listing(fetcher(item["sourceUrl"], timeout), item, observed_at)
+            row = parse_listing(fetcher(item["sourceUrl"], timeout), item, observed_at)
+            if reviews and item["itemId"] in reviews:
+                bind_review(row, reviews[item["itemId"]], timeout, digest)
+            return row
         except (HTTPError, URLError, TimeoutError, ValueError, UnicodeError, OSError) as error:
             prior = old.get(item["itemId"])
             row = dict(prior) if prior else {"id": "mercari:" + item["itemId"], "itemId": item["itemId"],
@@ -252,15 +392,16 @@ def refresh(items: list[dict[str, Any]], previous: dict[str, Any], observed_at: 
     with ThreadPoolExecutor(max_workers=min(3, len(items))) as pool:
         rows = list(pool.map(collect, items))
     succeeded = sum(row["fetchStatus"] == "ok" for row in rows)
+    verified = [row for row in rows if verified_listing(row)]
     return {
         "schemaVersion": 1, "source": "mercari", "updatedAt": observed_at,
         "coverage": {"mode": "watchlist", "discovery": "manual_urls", "trackedCount": len(items),
-                     "fetchedCount": succeeded, "errorCount": len(rows) - succeeded, "verifiedQuoteCount": 0,
+                     "fetchedCount": succeeded, "errorCount": len(rows) - succeeded, "verifiedQuoteCount": len(verified),
                      "searchUrlTemplate": SOURCE_SEARCH_URL,
                      "notes": ["Known public listing URLs are refreshed; new listings are not automatically discovered.",
                                "Prices are listing references. Unknown sale status is preserved; sold dates are not inferred.",
                                "Reference candidates are excluded from portfolio valuations and market-price averages."]},
-        "references": rows, "verifiedQuotes": [],
+        "references": rows, "verifiedQuotes": verified,
     }
 
 
@@ -278,7 +419,9 @@ def main(argv=None) -> int:
         previous = json.loads(args.output.read_text(encoding="utf-8")) if args.output.exists() else {}
         if not isinstance(previous, dict):
             raise ValueError("Previous output must be a JSON object")
-        result = refresh(items, previous, utc_now(), timeout=args.timeout)
+        review_file = REPO_ROOT / "config/onepiece-mercari-artwork-reviews-20261101.json"
+        reviews = {row["itemId"]: row for row in json.loads(review_file.read_text(encoding="utf-8"))["reviews"]}
+        result = refresh(items, previous, utc_now(), timeout=args.timeout, reviews=reviews)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         temporary = args.output.with_name(args.output.name + ".tmp")
         temporary.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

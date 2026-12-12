@@ -79,6 +79,16 @@ class IdentityTests(unittest.TestCase):
         self.assertFalse(us.compatible_rarity("Rare Secret", "Hyper Rare"))
         self.assertFalse(us.compatible_rarity("", "Common"))
 
+    def test_reviewed_product_ids_match_even_when_the_quote_disappears(self):
+        anchors = {"source-1": "10"}
+        shard = us.build_shard(catalog(), GROUP, [product()], [], "source", "capture", anchors)
+        self.assertEqual(shard["cards"], {})
+        self.assertEqual(shard["coverage"]["matchedWithoutPrice"], 1)
+        with self.assertRaisesRegex(ValueError, "identity changed"):
+            us.build_shard(catalog(), GROUP, [product(pid=11)], [], "source", "capture", anchors)
+        with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
+            us.build_shard(catalog(), GROUP, [product(), product(pid=11)], [], "source", "capture", anchors)
+
     def test_real_edition_and_name_suffix_not_stripped(self):
         self.assertEqual(self.build(products=[product(title="Charizard ex (Pokemon Center)")])["cards"], {})
         self.assertNotEqual(us.name("Charizard"), us.name("Charizard ex"))
@@ -242,6 +252,23 @@ class SynchronizationTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(run["coverage"]["staleSets"], 1)
         self.assertEqual(us.read_json(self.root / "data/us-market.json")["sets"][0]["status"], "stale")
+
+    def test_reviewed_group_with_a_snapshot_date_publishes_only_exact_product_ids(self):
+        reviewed = {"name": self.entry["name"], "catalogRelease": "2026-01-01",
+                    "providerGroupId": 100, "products": {"source-1": "10"}}
+        us.atomic_json(self.root / "config/english-pop-series-groups.json", {"sets": {"EN-TEST": reviewed}})
+        with mock.patch.dict(GROUP, {"name": "Test Set", "publishedOn": "2026-10-28T20:00:00Z"}):
+            run = us.sync(self.root)
+            self.assertEqual(run["coverage"]["mappedSets"], 1)
+            path = self.root / "data/us-market/EN-TEST.json"
+            self.assertEqual(us.read_json(path)["mapping"]["verifiedProductIds"], 1)
+            saved = path.read_bytes()
+            with mock.patch.dict(GROUP, {"groupId": 99}):
+                self.assertEqual(us.sync(self.root, force=True)["coverage"]["staleSets"], 1)
+                self.assertEqual(path.read_bytes(), saved)
+            with mock.patch.dict(GROUP, {"publishedOn": "2026-10-27T20:00:00Z"}):
+                self.assertEqual(us.sync(self.root, force=True)["coverage"]["staleSets"], 1)
+                self.assertEqual(path.read_bytes(), saved)
 
     def test_whole_provider_failure_retains_manifest(self):
         us.sync(self.root)

@@ -24,7 +24,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parent.parent
 BASE = "https://tcgcsv.com"
 USER_AGENT = "TCGHubMarketCollector/1.0 (+https://tcghub.kr; public price references)"
-POLICY_VERSION = "us-market-20261029-2"
+POLICY_VERSION = "us-market-20261212-1"
 PRINTINGS = {"Normal", "Holofoil", "Reverse Holofoil", "1st Edition", "1st Edition Holofoil", "Unlimited", "Unlimited Holofoil"}
 SEALED = re.compile(r"\b(?:elite trainer box|booster (?:box|pack|bundle|display)|\d+-pack blister|\d+-player starter set|theme deck|ultra-premium collection|premium collection|poster collection|binder collection|mini tin|collection box)\b", re.I)
 SET_ALIASES = {
@@ -61,15 +61,6 @@ REVIEWED_DATE_OVERRIDES = {
     'EN-TCG1122': (1428, '2004-11-08', '2004-11-01', 94),
     'EN-TCG1117': (1392, '2003-09-17', '2003-09-18', 93),
     'EN-TCG116': (1441, '2000-08-14', '2000-10-14', 84),
-    'EN-TCG1189': (1446, '2009-03-01', '2026-10-28', 17),
-    'EN-TCG1188': (1450, '2008-09-01', '2026-10-28', 17),
-    'EN-TCG1187': (1414, '2008-03-01', '2026-10-28', 17),
-    'EN-TCG1186': (1432, '2007-09-01', '2026-10-28', 14),
-    'EN-TCG1185': (1439, '2007-03-01', '2026-10-28', 7),
-    'EN-TCG1184': (1452, '2006-08-01', '2026-10-28', 13),
-    'EN-TCG1183': (1442, '2006-04-01', '2026-10-28', 16),
-    'EN-TCG1182': (1447, '2005-08-01', '2026-10-28', 16),
-    'EN-TCG1181': (1422, '2004-09-01', '2026-10-28', 15),
 }
 RARITY_COMPATIBILITY = {
     ("holo rare v", "ultra rare"), ("rare holo ex", "ultra rare"),
@@ -167,7 +158,7 @@ def trusted_product_url(product):
     return url if pid.isdigit() and re.fullmatch(r"https://www\.tcgplayer\.com/product/" + pid + r"(?:/[A-Za-z0-9%._~-]+)?", url) else None
 
 
-def map_sets(sets, groups, shared_packages=None):
+def map_sets(sets, groups, shared_packages=None, pop_sets=None, snapshot_date=None):
     by_signature = defaultdict(list)
     for group in groups:
         if group.get("categoryId") != 3 or not isinstance(group.get("groupId"), int):
@@ -180,13 +171,27 @@ def map_sets(sets, groups, shared_packages=None):
         signature = (set_name(entry.get("name")), str(entry.get("release", "")).replace(".", "-")[:10])
         candidates = by_signature.get(signature, []) if all(signature) else []
         override = None
-        if not candidates and entry["code"] in REVIEWED_DATE_OVERRIDES:
+        pop = (pop_sets or {}).get(entry["code"])
+        if pop:
+            # TCGCSV stamps these historical groups with the current build date.
+            # Require the reviewed group and exact product identities in build_shard.
+            same_name = [group for group in groups if group.get("categoryId") == 3 and group.get("name") == pop["name"]]
+            candidates = []
+            if len(same_name) == 1 and pop.get("products"):
+                group = same_name[0]
+                correct_catalog = entry.get("name") == pop["name"] and signature[1] == pop["catalogRelease"]
+                published = str(group.get("publishedOn", ""))[:10]
+                if correct_catalog and group.get("groupId") == pop["providerGroupId"] and published in {signature[1], snapshot_date}:
+                    candidates = [group]
+        elif not candidates and entry["code"] in REVIEWED_DATE_OVERRIDES:
             reviewed = REVIEWED_DATE_OVERRIDES[entry["code"]]
             same_name = [group for group in groups if group.get("categoryId") == 3 and set_name(group.get("name")) == signature[0]]
             if len(same_name) == 1 and signature[1] == reviewed[1] and same_name[0].get("groupId") == reviewed[0] and str(same_name[0].get("publishedOn", ""))[:10] == reviewed[2]:
                 candidates, override = same_name, reviewed
         if len(candidates) == 1:
             result[entry["code"]] = {"status": "mapped", "group": candidates[0], "method": "reviewed-date-override+exact-card-anchors" if override else "reviewed-name-normalization+exact-release+unique"}
+            if pop:
+                result[entry["code"]].update(method="reviewed-pop-series-group+exact-product-ids", expectedProducts=pop["products"])
             if override:
                 result[entry["code"]]["override"] = {"catalogRelease": override[1], "providerRelease": override[2], "minimumMatchedCards": override[3]}
             group_users[candidates[0]["groupId"]].append(entry["code"])
@@ -272,7 +277,7 @@ def printing_quotes(rows, product_id):
     return quotes, rejected
 
 
-def build_shard(catalog, group, products, prices, source_as_of, captured_at):
+def build_shard(catalog, group, products, prices, source_as_of, captured_at, expected_products=None):
     code = catalog["code"]
     if catalog.get("language") != "en" or not isinstance(catalog.get("cards"), list):
         raise ValueError("Wrong English catalog shape/language")
@@ -292,6 +297,7 @@ def build_shard(catalog, group, products, prices, source_as_of, captured_at):
             by_number[number(field(product, "Number"))].append(product)
     output, rejected, statuses = {}, Counter(), Counter()
     unmatched = []
+    pending_products = dict(expected_products or {})
     seen_source_ids = set()
     for card in catalog["cards"]:
         source_id = str(card.get("sourceId", ""))
@@ -312,6 +318,8 @@ def build_shard(catalog, group, products, prices, source_as_of, captured_at):
             if len(unmatched) < 40:
                 unmatched.append({"sourceId": source_id, "number": card.get("number"), "name": card.get("name"), "reason": "rarity-conflict-or-unspecified"})
             continue
+        if source_id in pending_products and pending_products.pop(source_id) != str(product["productId"]):
+            raise ValueError("Reviewed POP Series product identity changed: " + source_id)
         statuses["matched"] += 1
         quotes, failures = printing_quotes(prices_by_id[str(product["productId"])], product["productId"])
         rejected.update(failures)
@@ -319,6 +327,8 @@ def build_shard(catalog, group, products, prices, source_as_of, captured_at):
             statuses["matched-no-positive-price"] += 1
             continue
         output[source_id] = {"productId": str(product["productId"]), "sourceUrl": product["url"], "number": card["number"], "name": card["name"], "rarity": card.get("rarity"), "sourcePrinting": "unspecified", "printings": quotes}
+    if pending_products:
+        raise ValueError("Reviewed POP Series products missing or ambiguous: " + ", ".join(sorted(pending_products)))
     sealed, sealed_catalogue = [], []
     for product in products:
         if kind(product) != "sealed" or not trusted_product_url(product):
@@ -423,6 +433,9 @@ def sync(root=ROOT, cache_dir=None, offline=False, force=False, max_groups=220):
     shared_review_path = root / 'config/english-trainer-kit-packages.json'
     if shared_review_path.exists():
         fingerprint.update(shared_review_path.read_bytes())
+    pop_review_path = root / 'config/english-pop-series-groups.json'
+    if pop_review_path.exists():
+        fingerprint.update(pop_review_path.read_bytes())
     catalog_hash = fingerprint.hexdigest()
     run = {"startedAt": now(), "status": "running", "policyVersion": POLICY_VERSION, "networkRequests": 0, "failures": []}
     try:
@@ -435,7 +448,8 @@ def sync(root=ROOT, cache_dir=None, offline=False, force=False, max_groups=220):
                 atomic_json(cache_dir / "last-run.json", run)
                 return run
         groups = provider.json("groups", BASE + "/tcgplayer/3/groups", version)["results"]
-        mappings = map_sets(sets, groups, read_json(root / 'config/english-trainer-kit-packages.json', {}))
+        mappings = map_sets(sets, groups, read_json(shared_review_path, {}),
+                            read_json(pop_review_path, {}).get("sets"), source_as_of[:10])
         mapped_ids = {value["group"]["groupId"] for value in mappings.values() if value["status"] == "mapped"}
         if len(mapped_ids) > max_groups:
             raise ValueError("Mapped group count exceeds the bounded request budget")
@@ -465,11 +479,16 @@ def sync(root=ROOT, cache_dir=None, offline=False, force=False, max_groups=220):
                     prices = provider.json(f"prices-{gid}", f"{BASE}/tcgplayer/3/{gid}/prices", version)["results"]
                     if not products or not prices:
                         raise ValueError("Empty provider catalog or prices; previous data retained")
-                    shard = build_shared_kit_shard(source, group, products, prices, source_as_of, captured_at, mapping['sharedPackage']) if mapping.get('sharedPackage') else build_shard(source, group, products, prices, source_as_of, captured_at)
+                    if mapping.get("sharedPackage"):
+                        shard = build_shared_kit_shard(source, group, products, prices, source_as_of, captured_at, mapping["sharedPackage"])
+                    else:
+                        shard = build_shard(source, group, products, prices, source_as_of, captured_at, mapping.get("expectedProducts"))
                     if mapping.get("override") and shard["coverage"]["matchedCards"] < mapping["override"]["minimumMatchedCards"]:
                         raise ValueError("Reviewed date override lost its exact card-identity anchor minimum")
                     shard["sourceUrls"] = [f"{BASE}/tcgplayer/3/{gid}/products", f"{BASE}/tcgplayer/3/{gid}/prices"]
                     shard["mapping"] = {"method": mapping["method"], "catalogName": entry["name"], "catalogAbbreviation": entry.get("displayCode"), "providerName": group["name"], "providerAbbreviation": group.get("abbreviation"), "release": str(entry.get("release", "")).replace(".", "-")}
+                    if mapping.get("expectedProducts"):
+                        shard["mapping"]["verifiedProductIds"] = len(mapping["expectedProducts"])
                     if mapping.get("override"):
                         shard["mapping"]["reviewedDateOverride"] = mapping["override"]
                     updates[code] = shard

@@ -100,6 +100,33 @@ class ChineseDailyTests(unittest.TestCase):
         daily.promote(self.root, self.root / 'archive', self.root / 'reports', build=lambda *args: (updated, report))
         self.assertEqual(daily.base.read_json(self.root / 'data/chinese-market.json'), updated)
 
+    def test_pending_backfill_is_reported_and_does_not_block_validated_heads(self):
+        updated = copy.deepcopy(self.previous)
+        updated['coverage'] = {'queriesPending': 3}
+        report = {'queriesPending': 3, 'listingDetailsPending': 0, 'publicAttributesRequired': True}
+        daily.promote(self.root, self.root / 'archive', self.root / 'reports',
+                      build=lambda *args: (updated, report))
+        self.assertEqual(daily.base.read_json(self.root / 'data/chinese-market.json'), updated)
+        with mock.patch.object(daily, 'bootstrap', return_value=self.root / 'archive'), \
+             mock.patch.object(daily.collector, 'PriceCatalog'), \
+             mock.patch.object(daily.head, 'refresh', return_value={'complete': True, 'newUniqueListingIds': 1}), \
+             mock.patch.object(daily, 'fill_attributes', return_value={'listingDetailsPending': 0}), \
+             mock.patch.object(daily, 'promote', return_value={'coverage': updated['coverage']}), \
+             mock.patch.object(daily.head, 'advance_history', side_effect=TimeoutError('tail timed out')):
+            result = daily.run(self.root, self.budget()[0])
+        self.assertTrue(result['published'])
+        self.assertEqual(result['historicalBackfillPending'], 'tail timed out')
+
+    def test_existing_daily_counts_cannot_be_replaced_by_newer_auctions(self):
+        old = copy.deepcopy(self.previous)
+        old['cards']['example']['grades']['psa10']['history'][0]['auctionCount'] = 2
+        new = copy.deepcopy(old)
+        grade = new['cards']['example']['grades']['psa10']
+        grade['history'][0]['auctionCount'] = 1
+        grade['history'].append({'date': '2026-10-10', 'auctionCount': 1})
+        with self.assertRaisesRegex(ValueError, 'daily auction coverage'):
+            daily.ensure_preserved(old, new)
+
     def test_incomplete_head_resumes_same_run_and_does_not_promote(self):
         identities = []
         for _ in range(2):

@@ -249,6 +249,22 @@ class ReferenceValidationTests(unittest.TestCase):
                 self.write("/data/mercari-references.json", data)
                 self.assertTrue(self.validate()[0].invalid)
 
+    def test_exact_mercari_display_price_matches_reference_and_stays_outside_valuation(self):
+        data = self.mercari()
+        row = data["references"][0]
+        row.update(verification="verified_exact", saleStatus="sold", statusEvidence="visible_product_header",
+                   identity={"quantity": 1, "bundle": False, "officialId": "P-071"},
+                   artworkReview={"officialId": "P-071", "marketSHA256": "a" * 64})
+        data["verifiedQuotes"] = [dict(row)]
+        data["coverage"]["verifiedQuoteCount"] = 1
+        self.write("/data/mercari-references.json", data)
+        self.assertFalse(self.validate()[0].invalid)
+        for change in ({"valuationEligible": True}, {"price": {"amount": 22, "currency": "JPY"}},
+                       {"identity": {"quantity": 2, "bundle": True, "officialId": "P-071"}}):
+            data["verifiedQuotes"] = [dict(row, **change)]
+            self.write("/data/mercari-references.json", data)
+            self.assertTrue(self.validate()[0].invalid)
+
     def test_snkr_native_only_ask_and_missing_graded_listing_are_valid(self):
         manifest, snapshot = self.snkr()
         snapshot["products"][0]["minPrice"] = None

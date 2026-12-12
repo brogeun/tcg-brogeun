@@ -74,13 +74,47 @@ class HeadRefreshTests(unittest.TestCase):
         self.assertTrue(result['complete'])
         self.assertEqual(calls,[1,2])
 
-    def test_incomplete_original_history_is_rejected_before_new_writes(self):
-        checkpoint=base.read_json(self.source/'checkpoint.json')
-        checkpoint['queries']['CSV9.5C']['complete']=False
-        base.save_json(self.source/'checkpoint.json',checkpoint)
-        with self.assertRaisesRegex(ValueError,'Finish the original'):
-            refresh.refresh(Catalog(),self.source,self.run_dir,sleeper=lambda _:None)
-        self.assertFalse(self.run_dir.exists())
+    def test_new_query_and_partial_history_do_not_block_current_observations(self):
+        catalog = mock.Mock()
+        catalog.queries.return_value = ['CSV9.5C', 'NEW']
+        checkpoint = base.read_json(self.source/'checkpoint.json')
+        checkpoint['queries']['CSV9.5C'].update(complete=False, nextPage=3)
+        base.save_json(self.source/'checkpoint.json', checkpoint)
+        fetch = mock.Mock(return_value=(12, [{'ID': 9}, {'ID': 8}]))
+        result = refresh.refresh(catalog, self.source, self.run_dir, fetcher=fetch, sleeper=lambda _: None)
+        self.assertTrue(result['complete'])
+        self.assertEqual([c.args[1] for c in fetch.call_args_list], [1, 1])
+        self.assertEqual(result['queries']['NEW']['stopReason'], 'bounded_head')
+        saved = base.read_json(self.source/'checkpoint.json')['queries']
+        self.assertEqual(saved['CSV9.5C']['nextPage'], 3)
+        self.assertEqual(saved['NEW'], {'complete': False, 'nextPage': 2, 'totalCount': 12})
+        self.assertEqual(self.old_page.read_bytes(), self.page_bytes)
+
+        # Progress is independent, fair, and a failed request cannot advance its cursor.
+        tail = mock.Mock(return_value=(12, [{'ID': 7}, {'ID': 6}]))
+        self.assertEqual(refresh.advance_history(self.source, result, tail, lambda _: None, page_limit=1), 1)
+        tail.assert_called_once_with('CSV9.5C', 3, 2)
+        tail.reset_mock()
+        refresh.advance_history(self.source, result, tail, lambda _: None, page_limit=1)
+        tail.assert_called_once_with('NEW', 2, 2)
+        before = (self.source/'checkpoint.json').read_bytes()
+        with self.assertRaises(ValueError):
+            refresh.advance_history(self.source, result, mock.Mock(side_effect=ValueError('invalid response')),
+                                    lambda _: None)
+        self.assertEqual((self.source/'checkpoint.json').read_bytes(), before)
+
+    def test_catalog_growth_during_resume_extends_frozen_baseline(self):
+        self.run_refresh({1: (8, [{'ID': 5}, {'ID': 6}])}, max_pages=1)
+        catalog = mock.Mock()
+        catalog.queries.return_value = ['CSV9.5C', 'NEW']
+        def fetch(query, page, size):
+            if query == 'NEW':
+                return 1, [{'ID': 9}]
+            return 8, [{'ID': i} for i in ([5, 6] if page == 1 else [1, 2])]
+        result = refresh.refresh(catalog, self.source, self.run_dir, fetcher=fetch, sleeper=lambda _: None)
+        self.assertEqual(result['queries']['CSV9.5C']['pagesFetched'], 2)
+        self.assertTrue(base.read_json(self.source/'checkpoint.json')['queries']['NEW']['complete'])
+        self.assertEqual(result['newUniqueListingIds'], 3)
 
     def test_cli_uses_public_validation_for_success_and_offline_validation_after_stop(self):
         root=Path(self.temp.name)

@@ -28,21 +28,37 @@ function panel(live,{failure=false,history=[]}={}){
  vm.runInContext(panelSource,context);
  return context.renderGradesPanel('12345').then(()=>elements);
 }
+function gradePage(chips, id = 12345) {
+ const model = ['$', '$L7b', null, {apparelId: id, chipsData: {chips}}];
+ const row = '5f:' + JSON.stringify(model) + '\n';
+ const mid = Math.floor(row.length / 2);
+ return [row.slice(0, mid), row.slice(mid)].map(chunk =>
+  '<script>self.__next_f.push(' + JSON.stringify([1, chunk]) + ')</script>').join('');
+}
+const listed = (conditionId, usedMinPrice) => ({conditionId, usedMinPrice, hasListing:true});
+const absent = conditionId => ({conditionId, hasListing:false});
 test('explicit no-listing conditions are retained alongside the available raw quote',async()=>{
- const live=await upstream('{"conditionId":18,"usedMinPrice":5000}{"conditionId":22,"hasListing":false}{"conditionId":23,"hasListing":false}');
+ const live=await upstream(gradePage([listed(18, 5000), absent(22), absent(23)]));
  assert.equal(live.grades.raw.lowest_ask,5000);assert.deepEqual(live.noListingGrades,['psa10','psa9']);
 });
 test('all explicitly unavailable grades return availability evidence without extra listings requests',async()=>{
- const live=await upstream('{"conditionId":18,"hasListing":false}{"conditionId":22,"hasListing":false}{"conditionId":23,"hasListing":false}');
+ const live=await upstream(gradePage([absent(18), absent(22), absent(23)]));
  assert.deepEqual(live.grades,{});assert.deepEqual(live.noListingGrades,['raw','psa10','psa9']);
 });
 test('a missing or partially parsed condition is never declared unavailable',async()=>{
- const live=await upstream('{"conditionId":18,"usedMinPrice":5000}{"conditionId":22}');
+ const live=await upstream(gradePage([listed(18, 5000), {conditionId:22}]));
  assert.deepEqual(live.noListingGrades,[]);
 });
 test('contradictory page availability requires independent listing API evidence',async()=>{
- const live=await upstream('{"conditionId":18,"usedMinPrice":5000}{"conditionId":22,"hasListing":false,"usedMinPrice":7000}');
+ const live=await upstream(gradePage([listed(18, 5000), {...absent(22), usedMinPrice:7000}]));
  assert.deepEqual(live.grades,{});assert.deepEqual(live.noListingGrades,['raw','psa10','psa9']);
+});
+test('only chips bound to the requested product may set its price',async()=>{
+ const page=gradePage([listed(18, 99999)], 666) + gradePage([listed(18, 8000)]);
+ const live=await upstream(page);
+ assert.equal(live.grades.raw.lowest_ask,8000);
+ const other=await upstream(gradePage([listed(18, 99999)], 666));
+ assert.equal(other.grades.raw,undefined);
 });
 test('confirmed absent PSA10 clears the old quote, resists history refill, and selects current raw price',async()=>{
  const live={ok:true,grades:{raw:{lowest_ask:5000,currency:'JPY'}},noListingGrades:['psa10']};

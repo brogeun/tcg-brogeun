@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from http.client import IncompleteRead
 from datetime import datetime, timezone
 import json
 from pathlib import Path, PurePosixPath
@@ -141,8 +142,8 @@ def fill_attributes(archive, catalog, budget):
         base.save_json(path, cached)
         valid[identity] = True
     _, report = collector.compile_results(archive, catalog, write=False, require_details=True)
-    if report['listingDetailsPending'] or report['queriesPending']:
-        raise ValueError('Public attribute or historical-query validation remains incomplete')
+    if report['listingDetailsPending']:
+        raise ValueError('Public listing attributes remain incomplete')
     return report
 
 
@@ -159,6 +160,9 @@ def ensure_preserved(previous, updated):
     for key, quote in old.items():
         if key not in new or not {p['date'] for p in quote['history']} <= {p['date'] for p in new[key]['history']}:
             raise ValueError('Refusing to remove previously published target or history')
+        daily_counts = {point['date']: point.get('auctionCount', 0) for point in new[key]['history']}
+        if any(daily_counts[point['date']] < point.get('auctionCount', 0) for point in quote['history']):
+            raise ValueError('Refusing to reduce previously published daily auction coverage')
         if new[key].get('totalAuctionCount', 0) < quote.get('totalAuctionCount', 0):
             raise ValueError('Refusing to reduce previously published auction coverage')
     if previous.get('observedAt') and (not updated.get('observedAt') or updated['observedAt'] < previous['observedAt']):
@@ -186,7 +190,7 @@ def promote(root, archive, report_dir, build=builder.build):
         if proof.exists():
             shutil.copyfile(proof, staging / 'data/chinese-box-configurations.json')
         updated, report = build(staging, archive, report_dir / 'build')
-        if report['queriesPending'] or report['listingDetailsPending'] or not report['publicAttributesRequired']:
+        if report['listingDetailsPending'] or not report['publicAttributesRequired']:
             raise ValueError('Incomplete archive; previous website file preserved')
         ensure_preserved(previous, updated)
         base.save_json(published, updated)
@@ -221,6 +225,14 @@ def run(root=ROOT, budget=None):
         base.save_json(pointer_path, pointer)
         report.update(complete=True, published=True, newUniqueListingIds=state['newUniqueListingIds'],
                       coverage=result['coverage'], listingDetailsPending=attributes['listingDetailsPending'])
+        # Publish the verified current heads even if a later historical request is denied.
+        # Any tail pages archived here enter the next validated build.
+        if result['coverage'].get('queriesPending', 0):
+            try:
+                report['historicalPagesFetched'] = head.advance_history(
+                    archive, state, search_fetcher(budget), budget.pause)
+            except (OSError, IncompleteRead, ValueError, RequestLimit) as error:
+                report['historicalBackfillPending'] = str(error)
         return report
     except Exception as error:
         report.update(errorType=type(error).__name__, reason=str(error),

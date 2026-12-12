@@ -50,6 +50,38 @@ function gradeOf(cond) {
   return null;
 }
 
+function productGradeChips(html, id) {
+  const records = [], chunks = [];
+  for (const [, script] of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
+    const push = script.indexOf('.push(');
+    if (push < 0) continue;
+    let value;
+    try {
+      value = JSON.parse(script.slice(push + 6).replace(/\)\s*;?\s*$/, ''));
+    } catch { continue; }
+    if (script.slice(0, push).trim() === 'self.__next_f') {
+      if (Array.isArray(value) && value[0] === 1 && typeof value[1] === 'string') chunks.push(value[1]);
+      continue;
+    }
+    if (!Array.isArray(value?.queries)) continue;
+    for (const query of value.queries) {
+      const response = query?.state?.data;
+      if (query?.queryKey?.[0] === `/v2/products/${id}/size-chips` && query.state.status === 'success' &&
+          response?.status === 200 && Array.isArray(response.data?.chips)) records.push(...response.data.chips);
+    }
+  }
+  // A server component's JSON row can cross script boundaries.
+  for (const row of chunks.join('').split('\n')) {
+    if (!row.includes('"chipsData"') || !/^[a-f0-9]+:\[/i.test(row)) continue;
+    let model;
+    try { model = JSON.parse(row.slice(row.indexOf(':') + 1)); } catch { continue; }
+    if (!Array.isArray(model) || model.length !== 4 || model[0] !== '$') continue;
+    const props = model[3];
+    if (String(props?.apparelId) === id && Array.isArray(props.chipsData?.chips)) records.push(...props.chipsData.chips);
+  }
+  return records;
+}
+
 function json(obj, status = 200, extra = {}) {
   return new Response(JSON.stringify(obj), {
     status,
@@ -65,7 +97,7 @@ export async function onRequestGet({ request }) {
   // 1시간 엣지 캐시
   const cache = caches.default;
   // 계산 기준이 바뀔 때 이전 1시간 캐시와 섞이지 않도록 버전을 포함한다.
-  const cacheKey = new Request(`https://tcghub.kr/api/card-grades?id=${id}&v=4`);
+  const cacheKey = new Request(`https://tcghub.kr/api/card-grades?id=${id}&v=5`);
   const cached = await cache.match(cacheKey);
   if (cached) return cached;
 
@@ -86,21 +118,20 @@ export async function onRequestGet({ request }) {
       const exactGrades = {};
       const noListingGrades = new Set();
       let conflictingAvailability = false;
-      const objects = html.match(/\{[^{}]{0,1200}"conditionId":(?:18|22|23)[^{}]{0,1200}\}/g) || [];
-      for (const object of objects) {
-        const condition = object.match(/"conditionId":(18|22|23)/);
-        const minPrice = object.match(/"usedMinPrice":(\d+)/);
-        if (!condition) continue;
-        const grade = conditionToGrade[Number(condition[1])];
-        const amount = minPrice ? Number(minPrice[1]) : 0;
-        const noListing = /"hasListing"\s*:\s*false/.test(object);
-        if (noListing) {
-          if (amount > 0 || exactGrades[grade]) { conflictingAvailability = true; break; }
+      for (const chip of productGradeChips(html, id)) {
+        const grade = conditionToGrade[chip?.conditionId];
+        if (!grade) continue;
+        const amount = chip.usedMinPrice;
+        if (chip.hasListing === false) {
+          if ((amount != null && amount !== 0) || exactGrades[grade]) { conflictingAvailability = true; break; }
           noListingGrades.add(grade);
           continue;
         }
-        if (amount > 0 && noListingGrades.has(grade)) { conflictingAvailability = true; break; }
-        if (!grade || !amount) continue;
+        if (chip.hasListing !== true || !Number.isFinite(amount) || amount <= 0) continue;
+        if (noListingGrades.has(grade) || (exactGrades[grade] && exactGrades[grade].lowest_ask !== amount)) {
+          conflictingAvailability = true;
+          break;
+        }
         exactGrades[grade] = {
           lowest_ask: amount,
           currency: 'JPY',

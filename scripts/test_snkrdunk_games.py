@@ -153,6 +153,26 @@ class QuoteTests(unittest.TestCase):
         with self.assertRaises(collector.CollectionError):
             collector.parse_grade_chips(page + quote_html(price=9999), '123')
 
+    def test_grade_absence_requires_explicit_false_and_consistent_count(self):
+        def legacy_page(chip):
+            records = [dict(chip, conditionId=18), {'conditionId': 22, 'hasListing': False},
+                       {'conditionId': 23, 'hasListing': False}]
+            query = {'queryKey': ['/v2/products/123/size-chips'],
+                     'state': {'status': 'success', 'data': {'status': 200, 'data': {'chips': records}}}}
+            return '<script>window["__RQ"].push(' + json.dumps({'queries': [query]}) + ');</script>'
+
+        for chip in ({'hasListing': True, 'usedMinPrice': 0}, {'usedMinPrice': 0, 'listingCount': 0},
+                     {'hasListing': False, 'listingCount': 1}, {'hasListing': False, 'usedMinPrice': 0, 'listingCount': 1},
+                     {'hasListing': False, 'listingCount': '0'}, {'hasListing': True},
+                     {'hasListing': True, 'usedMinPrice': 100, 'listingCount': 0}, {'hasListing': None}):
+            with self.subTest(chip=chip), self.assertRaises(collector.CollectionError):
+                collector.parse_grade_chips(legacy_page(chip), '123')
+        for chip in ({'hasListing': False}, {'hasListing': False, 'usedMinPrice': 0, 'listingCount': 0}):
+            grade = collector.parse_grade_chips(legacy_page(chip), '123')['raw']
+            self.assertEqual(grade['availability'], 'no-listing')
+            self.assertNotIn('lowest_ask', grade)
+        self.assertEqual(collector.parse_grade_chips(legacy_page({'usedMinPrice': 3000}), '123')['raw']['lowest_ask'], 3000)
+
     def test_chart_empty_is_valid_no_trades_and_malformed_rejected(self):
         self.assertEqual(collector.parse_chart({'points':[]}), [])
         self.assertEqual(collector.parse_chart({'points':[[1000,0],[2000,200]]}), [[2000,200]])

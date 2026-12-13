@@ -308,7 +308,7 @@ def flight_grade_chips(text, expected_id):
 
 
 def parse_grade_chips(text, expected_id=None):
-    checked, output = set(), {}
+    output = {}
     by_condition = {value: key for key, value in CONDITIONS.items()}
     records = []
     if expected_id is not None:
@@ -346,37 +346,33 @@ def parse_grade_chips(text, expected_id=None):
                 continue
     for obj in records:
         condition = obj.get('conditionId') if isinstance(obj, dict) else None
-        if condition not in by_condition:
+        if type(condition) is not int or condition not in by_condition:
             continue
         amount = obj.get('usedMinPrice')
-        absent = obj.get('hasListing') is False
-        if amount is None:
-            if absent:
-                checked.add(condition)
-                candidate = {'currency': 'JPY', 'availability': 'no-listing', 'price_kind': 'lowest_listing_ask'}
-                if by_condition[condition] in output and output[by_condition[condition]] != candidate:
-                    raise CollectionError('Conflicting duplicate grade states')
-                output[by_condition[condition]] = candidate
-            continue
-        if type(amount) not in (int, float) or not math.isfinite(amount) or amount < 0:
-            raise CollectionError('Invalid grade listing price')
-        value = amount
-        if (absent and value > 0) or (value > 0 and obj.get('hasListing') is not True):
-            raise CollectionError('Conflicting grade listing availability')
-        checked.add(condition)
+        listed = obj.get('hasListing')
         count = obj.get('listingCount')
-        if count is not None and (type(count) is not int or count < 0 or count == 0 and value > 0):
+        if amount is not None and (type(amount) not in (int, float) or not math.isfinite(amount) or amount < 0):
+            raise CollectionError('Invalid grade listing price')
+        if count is not None and (type(count) is not int or count < 0):
             raise CollectionError('Invalid grade listing count')
-        quote = {'currency': 'JPY', 'availability': 'listed' if value > 0 else 'no-listing',
-                 'price_kind': 'lowest_listing_ask', 'live_source': 'snkrdunk usedMinPrice'}
-        if value > 0:
-            quote['lowest_ask'] = value
+        quote = {'currency': 'JPY', 'price_kind': 'lowest_listing_ask'}
+        if listed is False:
+            if amount not in (None, 0) or count not in (None, 0):
+                raise CollectionError('Conflicting grade listing availability')
+            quote['availability'] = 'no-listing'
+        else:
+            # Earlier product-bound chips can omit hasListing on a positive ask.
+            # Missing or zero prices, even with a zero count, cannot establish absence.
+            if ('hasListing' in obj and listed is not True) or not positive(amount) or count == 0:
+                raise CollectionError('Unverified grade listing availability or price')
+            quote.update(availability='listed', lowest_ask=amount, live_source='snkrdunk usedMinPrice')
         if count is not None:
             quote['active_count'] = count
-        if by_condition[condition] in output and output[by_condition[condition]] != quote:
+        grade = by_condition[condition]
+        if grade in output and output[grade] != quote:
             raise CollectionError('Conflicting duplicate grade states')
-        output[by_condition[condition]] = quote
-    if checked != set(by_condition):
+        output[grade] = quote
+    if set(output) != set(CONDITIONS):
         raise CollectionError('Incomplete official condition chips; previous quote retained')
     return output
 

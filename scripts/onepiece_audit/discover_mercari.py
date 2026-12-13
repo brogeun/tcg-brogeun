@@ -22,20 +22,27 @@ def merge_references(previous,fresh):
  for r in fresh.get('references',[]):
   old=rows.get(r['itemId'])
   if old and r.get('fetchStatus')=='error':
-   if(old.get('lastSuccessfulAt')or old.get('observedAt')or'')>(r.get('lastAttemptAt')or''):continue
+   if(old.get('lastAttemptAt')or old.get('lastSuccessfulAt')or old.get('observedAt')or'')>(r.get('lastAttemptAt')or''):continue
    retained=dict(old);retained.update({'lastAttemptAt':r.get('lastAttemptAt'),'fetchStatus':'error','stale':True,'lastError':r.get('lastError'),'lastKnownSaleStatus':old.get('saleStatus','unknown'),'saleStatus':'unknown','statusEvidence':None,'soldAt':None,'valuationEligible':False,'verification':'unverified'})
    retained['issues']=sorted(set(old.get('issues',[])+['refresh_failed','canonical_identity_not_verified']));rows[r['itemId']]=retained;continue
-  if old and(old.get('lastSuccessfulAt')or old.get('observedAt')or'')>(r.get('lastSuccessfulAt')or r.get('observedAt')or''):continue
+  if old and (old.get('lastAttemptAt')or old.get('lastSuccessfulAt')or old.get('observedAt')or'')>(r.get('lastAttemptAt')or r.get('lastSuccessfulAt')or r.get('observedAt')or''):continue
   rows[r['itemId']]=r
  # Take a quote only if it still matches the final observation byte for byte. A failed,
  # changed or expired listing cannot keep its previous verified price in the index.
- snapshots = {quote['itemId']: quote for source in (previous, fresh) for quote in source.get('verifiedQuotes', [])}
+ snapshots = {quote['itemId'] for source in (previous, fresh) for quote in source.get('verifiedQuotes', [])
+              if rows.get(quote['itemId']) == quote}
  cutoff = (dt.datetime.fromisoformat(fresh['updatedAt'].replace('Z','+00:00')) - dt.timedelta(hours=72))
+ for item_id,row in rows.items():
+  if row.get('saleStatus') not in ('active','sold'):
+   continue
+  observed=row.get('observedAt')
+  if not observed or dt.datetime.fromisoformat(observed.replace('Z','+00:00')) < cutoff:
+   rows[item_id]={**row,'stale':True,'lastKnownSaleStatus':row['saleStatus'],
+                 'saleStatus':'unknown','statusEvidence':None,'soldAt':None,'valuationEligible':False}
  result['verifiedQuotes'] = [
-  row for item_id,row in rows.items() if snapshots.get(item_id) == row
+  row for item_id,row in rows.items() if item_id in snapshots
   and row.get('verification') == 'verified_exact' and row.get('fetchStatus') == 'ok' and not row.get('stale')
-  and row.get('saleStatus') in ('active','sold') and row.get('observedAt')
-  and dt.datetime.fromisoformat(row['observedAt'].replace('Z','+00:00')) >= cutoff
+  and row.get('saleStatus') in ('active','sold')
  ]
  result['references']=list(rows.values());result['updatedAt']=fresh['updatedAt'];coverage={**previous.get('coverage',{}),**fresh.get('coverage',{})}
  coverage.update({'mode':'bounded_public_discovery','discovery':'public_search_html_and_retained_urls','trackedCount':len(rows),'fetchedThisRun':fresh.get('coverage',{}).get('fetchedCount',0),'verifiedQuoteCount':len(result.get('verifiedQuotes',[])),'notes':['Original public URLs only; full-game coverage and exact printing identity are not inferred.','Untouched prior observations retain their original observation and attempt times.']})

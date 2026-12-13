@@ -9,8 +9,8 @@ const original=readFileSync(new URL('index.html',root),'utf8').replace(/\r\n/g,'
 const start=original.indexOf('async function renderGradesPanel(');
 const panelSource=original.slice(start,original.indexOf('\n}\n',start)+3);
 globalThis.caches={default:{match:async()=>null,put:async()=>{}}};
-async function upstream(html){
- globalThis.fetch=async url=>String(url).includes('/apparels/')?new Response(html,{status:200}):new Response('{"usedListings":[]}',{status:200,headers:{'Content-Type':'application/json'}});
+async function upstream(html, fallbackStatus = 200){
+ globalThis.fetch=async url=>String(url).includes('/apparels/')?new Response(html,{status:200}):new Response('{"usedListings":[]}',{status:fallbackStatus,headers:{'Content-Type':'application/json'}});
  return (await api.onRequestGet({request:new Request('https://tcghub.kr/api/card-grades?id=12345')})).json();
 }
 function panel(live,{failure=false,history=[]}={}){
@@ -52,6 +52,24 @@ test('a missing or partially parsed condition is never declared unavailable',asy
 test('contradictory page availability requires independent listing API evidence',async()=>{
  const live=await upstream(gradePage([listed(18, 5000), {...absent(22), usedMinPrice:7000}]));
  assert.deepEqual(live.grades,{});assert.deepEqual(live.noListingGrades,['raw','psa10','psa9']);
+});
+test('contradictory or unknown evidence never clears old quotes when the listings API is unavailable',async()=>{
+ for(const chip of [
+  {hasListing:true,usedMinPrice:0}, {usedMinPrice:0,listingCount:0},
+  {hasListing:false,listingCount:1}, {hasListing:false,usedMinPrice:0,listingCount:1},
+  {hasListing:true,usedMinPrice:10,listingCount:0}, {hasListing:false,listingCount:'0'},
+  {hasListing:true}, {hasListing:null},
+ ]){
+  const live=await upstream(gradePage([{conditionId:18,...chip},absent(22),absent(23)]),503);
+  assert.equal(live.ok,false,JSON.stringify(chip));
+  assert.equal(live.noListingGrades,undefined);
+ }
+});
+test('legacy product-bound quotes can omit the flag for a positive ask; explicit zero absence remains valid',async()=>{
+ const chips=[{conditionId:18,usedMinPrice:900}, {...absent(22),usedMinPrice:0,listingCount:0}, absent(23)];
+ const query={queryKey:['/v2/products/12345/size-chips'],state:{status:'success',data:{status:200,data:{chips}}}};
+ const live=await upstream('<script>window["__RQ"].push('+JSON.stringify({queries:[query]})+');</script>',503);
+ assert.equal(live.grades.raw.lowest_ask,900);assert.deepEqual(live.noListingGrades,['psa10','psa9']);
 });
 test('only chips bound to the requested product may set its price',async()=>{
  const page=gradePage([listed(18, 99999)], 666) + gradePage([listed(18, 8000)]);

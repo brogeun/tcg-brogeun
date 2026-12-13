@@ -15,12 +15,23 @@ class DiscoveryTests(unittest.TestCase):
  def test_only_latest_matched_and_recent_verified_quotes_survive_merge(self):
   item='m11111111111'
   row={'itemId':item,'verification':'verified_exact','observedAt':'2026-12-11T00:00:00Z','saleStatus':'active','fetchStatus':'ok','stale':False}
+  row.update(price={'amount':399,'currency':'JPY'},lastSuccessfulAt=row['observedAt'],lastAttemptAt=row['observedAt'],artworkReview={'officialId':'P-071'})
   previous={'references':[row],'verifiedQuotes':[row]}
   def batch(when,rows,quotes):
    return {'updatedAt':when,'references':rows,'verifiedQuotes':quotes,'coverage':{'fetchedCount':len(rows)}}
   self.assertEqual(m.merge_references({},batch(row['observedAt'],[row],[row]))['verifiedQuotes'],[row])
   self.assertEqual(m.merge_references(previous,batch('2026-12-12T00:00:00Z',[],[]))['verifiedQuotes'],[row])
-  self.assertEqual(m.merge_references(previous,batch('2026-12-15T00:00:00Z',[],[]))['verifiedQuotes'],[])
+  older={**row,**dict.fromkeys(('observedAt','lastSuccessfulAt','lastAttemptAt'),'2026-12-10T23:00:00Z')}
+  self.assertEqual(m.merge_references(previous,batch('2026-12-11T01:00:00Z',[older],[older]))['verifiedQuotes'],[row])
+  expired=m.merge_references(previous,batch('2026-12-15T00:00:00Z',[],[]))
+  self.assertEqual(expired['verifiedQuotes'],[])
+  record=expired['references'][0]
+  for key in ('observedAt','lastSuccessfulAt','lastAttemptAt','artworkReview','price','verification'):
+   self.assertEqual(record[key],row[key])
+  self.assertTrue(record['stale'])
+  self.assertEqual(record['saleStatus'],'unknown')
+  self.assertEqual(record['lastKnownSaleStatus'],'active')
+  self.assertIsNone(record['statusEvidence'])
   changed={**row,'observedAt':'2026-12-12T00:00:00Z','verification':'unverified','saleStatus':'unknown'}
   failed={'itemId':item,'lastAttemptAt':'2026-12-12T00:00:00Z','fetchStatus':'error'}
   for updated in (changed, failed):

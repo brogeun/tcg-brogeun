@@ -336,7 +336,7 @@ class Validator:
         require(isinstance(data.get("references"), list) and isinstance(data.get("verifiedQuotes", []), list), "invalid Mercari reference arrays")
         self.current["asOf"] = data.get("updatedAt")
         stamp(self.current["asOf"])
-        ids, candidates, stale = set(), 0, 0
+        ids, stale = set(), 0
         for item in data["references"]:
             item_id = item.get("itemId")
             require(isinstance(item_id, str) and re.fullmatch(r"m\d+", item_id), "invalid Mercari item ID")
@@ -349,7 +349,6 @@ class Validator:
             require(isinstance(item.get("valuationEligible"), bool), "Mercari valuation eligibility missing")
             if state == "unknown" or verification != "verified_exact":
                 require(item["valuationEligible"] is False, "unknown/unverified Mercari candidate promoted to valuation")
-                candidates += 1
             if state != "sold":
                 require(not item.get("soldAt"), "Mercari sold time inferred without confirmed sold status")
             quote = item.get("price")
@@ -380,6 +379,7 @@ class Validator:
                     and bool(review.get("officialId")) and review["officialId"] == identity.get("officialId")
                     and re.fullmatch(r"[0-9a-f]{64}", review.get("marketSHA256", "")),
                     "Mercari verified listing lacks exact artwork, single-card offer or public status evidence")
+        candidates = len(ids - verified_ids)
         coverage = data.get("coverage", {})
         if "trackedCount" in coverage:
             require(coverage["trackedCount"] == len(ids), "Mercari tracked count mismatch")

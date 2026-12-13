@@ -273,6 +273,23 @@ def fetch_public_html(url: str, timeout: float) -> str:
         return raw.decode("utf-8")
 
 
+def approved_reviews(root: Path) -> dict:
+    approvals = json.loads((root / "config/onepiece-mercari-artwork-reviews-20261101.json").read_text(encoding="utf-8"))
+    evidence = json.loads((root / "data/onepiece-mercari-artwork-evidence.json").read_text(encoding="utf-8"))
+    by_item = {row["itemId"]: row for row in evidence["reviews"]}
+    result = {}
+    for review in approvals["reviews"]:
+        original = by_item.get(review["itemId"], {})
+        if any(not review.get(field) or original.get(field) != review[field] for field in (
+                "officialId", "sourceUrl", "marketImage", "marketSHA256", "sourceSHA256", "reviewStatus")):
+            continue
+        target = original.get("target", {})
+        if (target.get("officialId") == review["officialId"] and target.get("printedNumber") == review["cardNumber"]
+                and target.get("language") == "ja" and target.get("grade") == "raw" and target.get("setCode")):
+            result[review["itemId"]] = {**review, "target": target}
+    return result
+
+
 def reviewed_artwork(row: dict, review: dict) -> bool:
     """Bind this observation to its exact, independently reviewed, versioned listing photo."""
     identity = row["identity"]
@@ -289,8 +306,8 @@ def reviewed_artwork(row: dict, review: dict) -> bool:
             and identity["game"] in (None, "onepiece")
             and identity["language"] in (None, "ja")
             and identity["grade"] in (None, "raw")
-            and not identity["bundle"] and identity["quantity"] in (None, 1)
-            and re.fullmatch(r"P-\d{3}(?:_[a-z]\d+)?", review["officialId"]))
+            and (identity["setCode"] is None or identity["setCode"] == review["target"]["setCode"])
+            and not identity["bundle"] and identity["quantity"] in (None, 1))
 
 
 def photo_digest(url: str, item_id: str, timeout: float) -> str:
@@ -322,8 +339,9 @@ def bind_review(row: dict, review: dict, timeout: float, digest) -> None:
     row["verification"] = "verified_exact"
     row["artworkReview"] = {"officialId": review["officialId"], "marketSHA256": review["marketSHA256"],
                             "reviewedAt": review["reviewedAt"]}
-    row["identity"].update({"game": "onepiece", "language": "ja", "officialId": review["officialId"], "grade": "raw",
-                            "variant": review["officialId"], "setCode": review["cardNumber"].split("-")[0]})
+    row["identity"].update({"game": "onepiece", "language": "ja", "officialId": review["officialId"],
+                            "artworkId": review["officialId"], "grade": review["target"]["grade"],
+                            "setCode": review["target"]["setCode"]})
     row["issues"] = [issue for issue in row["issues"] if issue not in {
         "game_unknown", "language_unknown", "variant_unknown", "setCode_unknown", "grade_unknown",
         "canonical_identity_not_verified"}]
@@ -419,9 +437,7 @@ def main(argv=None) -> int:
         previous = json.loads(args.output.read_text(encoding="utf-8")) if args.output.exists() else {}
         if not isinstance(previous, dict):
             raise ValueError("Previous output must be a JSON object")
-        review_file = REPO_ROOT / "config/onepiece-mercari-artwork-reviews-20261101.json"
-        reviews = {row["itemId"]: row for row in json.loads(review_file.read_text(encoding="utf-8"))["reviews"]}
-        result = refresh(items, previous, utc_now(), timeout=args.timeout, reviews=reviews)
+        result = refresh(items, previous, utc_now(), timeout=args.timeout, reviews=approved_reviews(REPO_ROOT))
         args.output.parent.mkdir(parents=True, exist_ok=True)
         temporary = args.output.with_name(args.output.name + ".tmp")
         temporary.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

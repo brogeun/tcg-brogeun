@@ -149,7 +149,12 @@
       if(![...(identity.cardNumbers||[]),identity.cardNumber,...(hint.cardNumbers||[])].some(value=>norm(value)===fullNumber(target)))return false;
       if(/(?:\d+\s*(?:枚|点)|まとめ売り|セット売り|\bLOT\b|\bBUNDLE\b)/i.test(row.title||''))return false;
       return positive(row.price?.amount)&&currency(row.price?.currency)&&!!safeSource(row.sourceUrl,'mercari');
-    }).map(row=>quote('mercari',row.price.amount,row.price.currency,row,{status:'candidate',title:row.title||'',priceKind:'displayed_listing_price',condition:'unverified',saleStatus:['active','sold'].includes(row.saleStatus)?row.saleStatus:'unknown',verification:reviewedMercariIdentity(target,row,bindings)?'exact_printing':row.verification||'unverified',valuationEligible:false,stale:!!row.stale||row.fetchStatus==='error',notes:['동일 판본 확인 필요','자동 평가액 제외']})).slice(0,3);
+    }).map(row=>{
+      const observed=Date.parse(row.observedAt||row.lastSuccessfulAt||'');
+      const stale=!!row.stale||row.fetchStatus==='error'||!Number.isFinite(observed)||Date.now()-observed>72*3600000;
+      const saleStatus=!stale&&['active','sold'].includes(row.saleStatus)?row.saleStatus:'unknown';
+      return quote('mercari',row.price.amount,row.price.currency,row,{status:'candidate',title:row.title||'',priceKind:'displayed_listing_price',condition:'unverified',saleStatus,verification:reviewedMercariIdentity(target,row,bindings)?'exact_printing':row.verification||'unverified',valuationEligible:false,stale,notes:['동일 판본 확인 필요','자동 평가액 제외']});
+    }).slice(0,3);
   }
   function resolve(target,{snkrProducts=[],yuyuRows=[],mercariReferences=[],bindings={}}={}){
     const g=game(target?.game||target?.brand);

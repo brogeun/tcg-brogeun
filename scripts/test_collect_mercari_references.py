@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from urllib.error import URLError
 
-from collect_mercari_references import infer_identity, load_watchlist, parse_listing, refresh, valid_item_url
+from collect_mercari_references import approved_reviews, infer_identity, load_watchlist, parse_listing, refresh, valid_item_url
 
 URL = "https://jp.mercari.com/item/m47783276036"
 ITEM = {"itemId": "m47783276036", "sourceUrl": URL, "game": "onepiece"}
@@ -93,6 +93,7 @@ class ReviewedOriginalOfferTests(unittest.TestCase):
         "language": "ja", "verification": "visual-original-image-review",
         "reviewStatus": "verified-same-japanese-artwork-and-printed-number",
         "marketSHA256": "a" * 64, "sourceSHA256": "b" * 64, "reviewedAt": "2026-10-01",
+        "target": {"setCode": "P", "grade": "raw"},
     }
 
     def html(self, status="", quantity="1", offer=None):
@@ -105,6 +106,14 @@ class ReviewedOriginalOfferTests(unittest.TestCase):
     def collect(self, html, digest="a"*64):
         return refresh([ITEM], {}, NOW, lambda url, timeout: html,
                        reviews={ITEM["itemId"]: self.review}, digest=lambda *args: digest)
+
+    def test_stored_review_targets_match_approved_photo_and_card_identity(self):
+        reviews = approved_reviews(Path(__file__).resolve().parents[1])
+        self.assertTrue({"m20495784630", "m37239831523", "m46468144944", "m16953308455"} <= set(reviews))
+        for row in reviews.values():
+            self.assertEqual(row["target"]["printedNumber"], row["cardNumber"])
+            self.assertEqual(row["target"]["officialId"], row["officialId"])
+            self.assertEqual(row["target"]["grade"], "raw")
 
     def test_reviewed_current_single_and_source_header_produce_displayed_ask_only(self):
         for label, status in (("購入手続きへ", "active"), ("売り切れました", "sold")):

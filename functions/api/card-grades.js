@@ -119,15 +119,27 @@ export async function onRequestGet({ request }) {
       const noListingGrades = new Set();
       let conflictingAvailability = false;
       for (const chip of productGradeChips(html, id)) {
-        const grade = conditionToGrade[chip?.conditionId];
+        if (!Number.isInteger(chip?.conditionId)) continue;
+        const grade = conditionToGrade[chip.conditionId];
         if (!grade) continue;
         const amount = chip.usedMinPrice;
+        const count = chip.listingCount;
+        const validCount = count == null || (Number.isSafeInteger(count) && count >= 0);
+        const validPrice = amount == null || (Number.isFinite(amount) && amount >= 0);
+        if (!validCount || !validPrice) { conflictingAvailability = true; break; }
         if (chip.hasListing === false) {
-          if ((amount != null && amount !== 0) || exactGrades[grade]) { conflictingAvailability = true; break; }
+          if (amount > 0 || count > 0 || exactGrades[grade]) { conflictingAvailability = true; break; }
           noListingGrades.add(grade);
           continue;
         }
-        if (chip.hasListing !== true || !Number.isFinite(amount) || amount <= 0) continue;
+        if (!('hasListing' in chip) && amount == null && count == null) {
+          continue; // A condition label on its own provides no availability evidence.
+        }
+        // Earlier product-bound queries can omit hasListing on positive asking prices.
+        if (('hasListing' in chip && chip.hasListing !== true) || !(amount > 0) || count === 0) {
+          conflictingAvailability = true;
+          break;
+        }
         if (noListingGrades.has(grade) || (exactGrades[grade] && exactGrades[grade].lowest_ask !== amount)) {
           conflictingAvailability = true;
           break;
@@ -140,10 +152,12 @@ export async function onRequestGet({ request }) {
         };
       }
       if (!conflictingAvailability && (Object.keys(exactGrades).length || noListingGrades.size)) {
+        const unavailableGrades = Object.values(conditionToGrade).filter(grade => !exactGrades[grade] && !noListingGrades.has(grade));
+        const partial = unavailableGrades.length > 0;
         const exactResponse = json(
-          { ok: true, id, grades: exactGrades, noListingGrades: [...noListingGrades], fetchedAt: new Date().toISOString() },
+          { ok: true, id, grades: exactGrades, noListingGrades: [...noListingGrades], unavailableGrades, partial, fetchedAt: new Date().toISOString() },
           200,
-          { 'Cache-Control': 'public, max-age=3600' }
+          { 'Cache-Control': 'public, max-age=' + (partial ? 60 : 3600) }
         );
         try {
           await cache.put(cacheKey, exactResponse.clone());

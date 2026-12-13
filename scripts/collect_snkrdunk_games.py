@@ -603,6 +603,11 @@ def publish(data_dir, products, streams, chosen, summary, merge_shared=True, mer
             detail_cards[cid] = {**old, 'id': cid, 'brand': row['brand'], 'kind': row['kind'],
                                  'grades': row.get('grades', {}), 'fetchedAt': row.get('gradeCheckedAt'),
                                  'gradeStatus': row.get('gradeStatus'), 'source': 'SNKRDUNK official condition chips'}
+        if cid in detail_cards:
+            if row.get('gradeStatus') == 'previous-retained-after-error' and row.get('gradeLastError') == 'Source HTTP 404':
+                detail_cards[cid]['gradeLastError'] = row['gradeLastError']
+            else:
+                detail_cards[cid].pop('gradeLastError', None)
     detail.update(ok=True, count=len(detail_cards), multiGameRefreshAt=now)
     atomic_json(detail_path, detail)
     for cid, row in products.items():

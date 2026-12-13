@@ -407,6 +407,8 @@ class PublicationTests(unittest.TestCase):
         summary = json.loads((self.data/'snkrdunk-games.json').read_bytes())['collection']
         self.assertEqual((summary['gradeAttempts'], summary['gradeFailures'], summary['gradeDeferred404']), (0, 0, 1))
         self.assertEqual(summary['status'], 'checkpointed-partial')
+        saved = json.loads((self.data/'cards-detail.json').read_bytes())['cards'][row['id']]
+        self.assertEqual((saved['gradeLastError'], saved['fetchedAt']), ('Source HTTP 404', NOW))
         self.assertEqual((stored['grades'], stored['gradeCheckedAt']), (row['grades'], NOW))
         stored['gradeLastAttemptAt'] = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
         path.write_text(json.dumps({'products':[stored]}))
@@ -415,6 +417,7 @@ class PublicationTests(unittest.TestCase):
         fresh = json.loads(path.read_bytes())['products'][0]
         self.assertEqual(fresh['gradeStatus'], 'checked')
         self.assertNotIn('gradeNextEligibleAt', fresh)
+        self.assertNotIn('gradeLastError', json.loads((self.data/'cards-detail.json').read_bytes())['cards'][row['id']])
 
     def test_budget_checkpoints_without_redating_old_quotes(self):
         old=collector.normalize_product(listing(), 'union_arena', 'card', NOW, None)

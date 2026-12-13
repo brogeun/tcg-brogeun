@@ -176,14 +176,16 @@
     const noListingGrades=new Set();
     const marketSource=detail?.cards?.[id]?.priceSource || product.priceSource;
     const superseded=marketSource?.status==='superseded' && /^[1-9]\d*$/.test(marketSource.currentProductId);
+    const gradeRecord=detail?.cards?.[id] || product;
+    const gradeUnavailable=gradeRecord.gradeLastError==='Source HTTP 404';
     const staticGrades=detail?.cards?.[id]?.grades || {};
     for (const [key] of keys) {
-      if (superseded) continue;
+      if (superseded || gradeUnavailable) continue;
       values[key]=box ? null : quote(staticGrades[key]);
       const value=latest(history,key+'_price');
       if (!values[key] && positive(value)) values[key]={value:Number(value),currency:'JPY',source:'최근 거래가'};
     }
-    const listing = superseded ? null : HomeMarket.quote(product);
+    const listing = superseded || gradeUnavailable ? null : HomeMarket.quote(product);
     if (box && listing) values.box = listing;
     if (!box && product._isTop10 && listing) values.raw = listing;
     if(product.reviewedPrice){
@@ -242,7 +244,7 @@
       panel.querySelector('#pxLabel').textContent=keys.find(([k])=>k===state.grade)[1]+' 기준';
       const display=(q,key)=>q?krw(q):anniversary || noListingGrades.has(key)?'출품 없음':'—';
       panel.querySelector('#pxCurrent').textContent=display(q,state.grade);
-      panel.querySelector('#pxSource').textContent=superseded?'이전 상품의 시세 조회 종료':'SNKRDUNK · '+(q?.source || (product.reviewedPrice&&product.quoteUnavailable&&state.grade==='raw'?'가격 확인 지연':anniversary?'수집 시점 출품 없음':noListingGrades.has(state.grade)?'현재 출품 없음':'가격 데이터 없음'))+(product.reviewedPrice&&q?.currency==='JPY'?' · ¥'+q.value.toLocaleString('ja-JP'):'');
+      panel.querySelector('#pxSource').textContent=superseded?'이전 상품의 시세 조회 종료':gradeUnavailable?'원본 상품 조회 보류'+(gradeRecord.fetchedAt?' · 마지막 등급 확인 '+koreanTime(gradeRecord.fetchedAt):''):'SNKRDUNK · '+(q?.source || (product.reviewedPrice&&product.quoteUnavailable&&state.grade==='raw'?'가격 확인 지연':anniversary?'수집 시점 출품 없음':noListingGrades.has(state.grade)?'현재 출품 없음':'가격 데이터 없음'))+(product.reviewedPrice&&q?.currency==='JPY'?' · ¥'+q.value.toLocaleString('ja-JP'):'');
       const portfolio=panel.querySelector('#pxPortfolio');
       portfolio.disabled=state.grade.startsWith('bgs');
       portfolio.title=portfolio.disabled?'BGS는 시세 참고용입니다. 현재 포트폴리오는 PSA 10·PSA 9·A급·박스 등급을 지원합니다.':'선택한 등급으로 포트폴리오 추가';
@@ -255,7 +257,7 @@
     // Align action buttons with the summary text on desktop, spanning both columns on mobile.
     update(); observer?.disconnect();observer=new ResizeObserver(draw);observer.observe(panel.querySelector('#pxChart'));
     // Static data renders immediately; live current asks update only this still-active product.
-    if (!box && !anniversary && !product.reviewedPrice && !superseded) {
+    if (!box && !anniversary && !product.reviewedPrice && !superseded && !gradeUnavailable) {
       const live=await json(`/api/card-grades?id=${encodeURIComponent(id)}&v=5`);
       if (!current() || !live?.ok) return;
       for (const [key] of keys) {

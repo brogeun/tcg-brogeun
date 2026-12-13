@@ -62,3 +62,9 @@ if __name__ == '__main__':
     parser.add_argument('--verify-only', action='store_true')
     args = parser.parse_args()
     print(json.dumps(run(args.root, args.verify_only)))
+    # This CLI runs in the disposable deployment checkout before bundle validation.
+    # Keep the checked-in collection snapshot intact and materialize reviewed printings here.
+    collection_dir = args.root / 'data/collections'
+    if (collection_dir / 'catalog.json').is_file():
+        from apply_collection_artist_credits import apply as apply_artist_credits
+        print(json.dumps(apply_artist_credits(collection_dir, args.verify_only)))

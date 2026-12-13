@@ -38,5 +38,40 @@ class CharacterClassifierTests(unittest.TestCase):
         self.assertEqual(classify('Mew')[0], ['pokemon:species:151'])
     def test_japanese_mega_name_uses_the_verified_taxonomy(self):
         self.assertEqual(classify('メガスピアーex'), (['pokemon:species:15'], 'mega'))
+    def test_artist_review_and_saved_printing_keys(self):
+        import shutil
+        import tempfile
+        from apply_collection_artist_credits import apply
+        source = ROOT / 'data/collections'
+        with tempfile.TemporaryDirectory() as tmp:
+            target = pathlib.Path(tmp) / 'collections'
+            shutil.copytree(source, target)
+            before = builder.load(target / 'catalog.json')
+            apply(target)
+            stats = apply(target, verify_only=True)
+            after = builder.load(target / 'catalog.json')
+            artists = {a['id']: a for a in after['artists']}
+            self.assertEqual(stats['profiles'], 60)
+            self.assertEqual(after['featuredArtists'], before['featuredArtists'])
+            self.assertEqual(after['artistRedirects']['pokemon:Dr.Ooyama'], 'pokemon:OOYAMA')
+            self.assertNotIn('pokemon:Dr.Ooyama', artists)
+            self.assertIn('오야마', artists['pokemon:OOYAMA']['aliases'])
+            self.assertEqual(artists['pokemon:YU NAGABA']['cardCount'], 10)
+            self.assertEqual(artists['pokemon:OOYAMA']['pendingImageCount'], 0)
+            for nibble in '0123456789abcdef':
+                path = 'keys/' + nibble + '.json'
+                registry = builder.load(target / path)
+                self.assertEqual(registry['version'], after['version'])
+                for cid, old in builder.load(source / path)['cards'].items():
+                    new = registry['cards'][cid]
+                    for field in ('game', 'language', 'sourceKey', 'marketVerified', 'marketId', 'canonicalId'):
+                        self.assertEqual(old.get(field), new.get(field))
+            for lang, aid, printing in [('ja', 'Bashikou', 'ST10-010_p2'),
+                                        ('en', 'Peach Momoko', 'onepiece-official:en:ST10-010_p2')]:
+                cid = builder.key('onepiece', lang, printing)
+                self.assertIn(cid, artists['onepiece:' + aid]['cardIds'])
+            self.assertNotIn(builder.key('onepiece', 'ja', 'limitless:ja:ST10-010_p2'),
+                             artists['onepiece:Peach Momoko']['cardIds'])
+
 if __name__ == '__main__':
     unittest.main()

@@ -202,7 +202,8 @@ export function validateSnapshotScope(scope,keys,cards,catalog) {
   // printings absent from the baseline; group membership is still required.
   if(scope.kind==='character'&&keys.some(key=>cards.get(key).sourceOnly===true&&cards.get(key).characterDiscoveryVerified!==true))fail(400,'scope_mismatch','캐릭터 모음에 포함할 수 없는 출처 전용 카드입니다.');
   const groups=scope.kind==='artist'?catalog.artists:catalog.characters;
-  const group=Array.isArray(groups)?groups.find(row=>row?.id===(scope.artistId||scope.characterId)):null;
+  const groupId=scope.kind==='artist' ? (catalog.artistRedirects?.[scope.artistId] || scope.artistId) : scope.characterId;
+  const group=Array.isArray(groups)?groups.find(row=>row?.id===groupId):null;
   if(!group || !Array.isArray(group.cardIds))fail(400,'scope_mismatch','확인되지 않은 작가 또는 캐릭터입니다.');
   const allowed=new Set();
   if(scope.kind==='artist')for(const key of group.cardIds)allowed.add(key);

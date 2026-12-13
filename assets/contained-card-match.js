@@ -96,6 +96,14 @@
     const pn = upper(product.productNumber), name = String(product.name || '');
     // Some English catalogue entries reuse the Japanese productNumber. The
     // printed fraction in their title must not contradict the source card.
+    if (card.brand === 'pokemon' && code === 'SV2A' && card.finish) {
+      const marker = {standard:'', 'monster-ball':'Monster Ball Mirror', 'master-ball':'Master Ball Mirror'}[card.finish];
+      const listing = name.trim().match(/^(.+?)\[SV2a (\d{3}\/165)\]\(Enhanced Expansion Pack "Pokemon Card 151"\)$/i);
+      const listedFinish = listing?.[1].split(': ')[1]?.trim() || '';
+      return !!listing && marker !== undefined && listedFinish === marker && listing[2] === card.number &&
+        String(card.id) === String(product.id) && pn === 'PKMN-TCG-SV2A-' + listing[2].split('/')[0] &&
+        upper(card.name).trim() === upper(name).trim();
+    }
     const sourceFraction=String(card.number||'').match(/(\d+)\/(\d+)/);
     const listedFraction=name.match(/\[?(\d+)\/(\d+)\]?/);
     const codes = [code, ...(aliases[code] || [])].filter(c=>c!=='BW1'||code==='BW1'||(num==='56'&&Number(sourceFraction?.[2])===53));
@@ -151,6 +159,11 @@
   }
   function resolve(card, products, verified = {}, candidateProofs = {}) {
     const fullId = upper(card.fullId || ''), key = [card.brand, upper(card.boxCode), fullId].join(':');
+    if (card.brand === 'pokemon' && upper(card.boxCode || card.setCode) === 'SV2A' && card.finish) {
+      const product = products.find(p => String(p.id) === String(card.id));
+      return product && sameIdentity(card, product) ? {status:'matched', id:String(product.id)} :
+        {status:product ? 'conflict' : 'artwork-pending', id:null};
+    }
     const proof = proofFor(card, verified);
     if (proof && /^\d+$/.test(String(proof.id)) && proof.brand === card.brand && upper(proof.fullId) === fullId) {
       const product = products.find(p => String(p.id) === String(proof.id));

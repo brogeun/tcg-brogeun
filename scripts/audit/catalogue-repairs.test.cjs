@@ -128,3 +128,35 @@ test('all replacement image files match their reviewed hashes and are included i
   const html=text('index.html');assert(html.indexOf('/assets/card-catalog-repairs.js')<html.indexOf('/assets/japanese-catalog.js'));
   assert(text('sw.js').includes("'/data/card-catalog-repairs.json'"));
 });
+
+test('Japanese default fronts resolve to the reviewed local card in search and set grids',()=>{
+  const photos=manifest.pokemonPlaceholderPhotos;
+  assert.equal(photos.length,20);
+  const search=searchContext().JapaneseCatalog;
+  assert.equal(new Set(photos.map(row=>row.sha256)).size,photos.length);
+  for(const row of photos){
+    const card=catalogue.cards.find(item=>item.id===row.catalogueId);
+    const set=read('data/cards-by-set/'+row.setCode+'.json');
+    const source=set.cards.find(item=>item.url===row.sourceUrl);
+    assert.match(source.image,/default-card-image/);
+    const rendered=repairs.setCards({cards:[source]},row.setCode).cards[0];
+    assert.equal(rendered.localImage,row.localImage);
+    assert.equal(rendered.imageSourceUrl,row.sourceImage);
+    assert.equal(rendered.image,source.image);
+    const result=search.find(card.id);
+    assert.equal(result.thumbnailUrl,row.localImage);
+    assert.equal(result.productId,card.productId);
+    if(card.productId){
+      assert.equal(row.photoSource,'https://snkrdunk.com/apparels/'+card.productId);
+      assert(row.sourceTitle.includes(card.number));
+    }else{
+      assert.equal(card.setCode,'SM5+');
+      assert.match(row.sourceTitle,/〈(WAT|LIG|PSY|FIG|MET)〉\[SM5p\]/);
+    }
+    assert.match(row.sha256,/^[a-f0-9]{64}$/);
+    for(const changes of [{number:'wrong'},{language:'en'},{image:'https://example.org/new-photo.jpg'}, {name:'Wrong'}]){
+      const updated={...card,...changes};
+      assert.equal(repairs.printed(updated),updated);
+    }
+  }
+});

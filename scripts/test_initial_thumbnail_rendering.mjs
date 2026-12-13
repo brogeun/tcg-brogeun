@@ -88,3 +88,38 @@ test('actual search dialog template uses initial thumbnail selection and preserv
  row.thumbnailUrl='/images/onepiece-official/OP01-016_p9.webp';await h.context.window.__thumbnailDialogTest.render();assert.equal(hosts.list.querySelector('img').getAttribute('src'),row.thumbnailUrl);
  h.context.window.CardThumbnails={apply(){}};row.thumbnailUrl=original;await h.context.window.__thumbnailDialogTest.render();assert.equal(hosts.list.querySelector('img').getAttribute('src'),original);
 });
+
+test('cold-load image errors retry once while keeping the exact print and version',()=>{
+ const h=fixture('<div class="set-card-grid"><div class="set-card-img"><img></div></div>');
+ h.context.location=new URL('https://tcghub.kr/?set=DP5#cardinfo');
+ const image=h.document.querySelector('img');
+ const fail=()=>image.dispatchEvent(new h.window.Event('error',{bubbles:true}));
+ for(const src of ['/images/pokemon-vintage/DP5/tcg-26881.webp','/images/box2/CL1.webp','images/sets/M6.jpg?v=20260901']){
+  image.setAttribute('src',src);
+  const writes=sourceWrites(image);
+  fail();
+  const retry=new URL(src,h.context.location);
+  retry.searchParams.set('artRetry','1');
+  assert.deepEqual(writes,[retry.pathname+retry.search]);
+  assert.equal(h.api.original(image),src);
+  fail();
+  assert.equal(writes.length,1,'No loop on a persistent outage');
+ }
+});
+
+test('an unavailable provider box thumbnail falls back to its own same-site proxy only',()=>{
+ const h=fixture('<div class="tci-set"><div class="tci-cover"><img></div></div>');
+ h.context.location=new URL('https://tcghub.kr/#cardinfo');
+ const image=h.document.querySelector('img');
+ const fail=()=>image.dispatchEvent(new h.window.Event('error',{bubbles:true}));
+ const raw=base+'?size=m';
+ image.setAttribute('src',raw);
+ fail();
+ assert.equal(image.getAttribute('src'),'/api/img?u='+encodeURIComponent(raw));
+ assert.equal(h.api.original(image),raw);
+ for(const next of ['https://example.com/box.webp',base+'?size=m&token=a','/api/img?u='+encodeURIComponent(raw)]){
+  image.setAttribute('src',next);
+  fail();
+  assert.equal(image.getAttribute('src'),next);
+ }
+});

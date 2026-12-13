@@ -95,3 +95,19 @@ test('reviewed SWSH promo alias is limited to the exact code, source ID, names, 
   for(const changed of [{printedTotal:306},{releaseDate:'2020/11/15'},{id:'sm'},{name:'Other Black Star Promos'},{series:'Sun & Moon'}])assert.equal(pokemonLogo(promo,logo,[{...dataset[0],...changed}]),null);
   assert.equal(pokemonLogo(promo,{...logo,providerSetId:'sm'},dataset),null);
 });
+
+test('catalogue and search keep verified package images ahead of exact example cards',async()=>{
+  const manifest=build(catalog,sources,{[entry.code]:shard});
+  const {api}=await load(manifest);
+  const card={setCode:entry.code,sourceId:'98',name:'Example Card',sourceImage:oldLogo.replace('.png','.jpg')};
+  const row={...entry,image:'',cardExample:card};
+  assert.deepEqual(plain(api.imageSources(row).map(s=>s.kind)),['booster-box','logo','card-example']);
+  const {api:missing}=await load({schemaVersion:1,language:'en',sets:{}});
+  assert.equal(missing.imageSources(row)[0].label,'수록 카드 예시');
+  assert.equal(missing.imageSources({...row,cardExample:{...card,setCode:'EN-WRONG'}}).length,0);
+  assert.equal(missing.imageSources({...row,cardExample:{...card,sourceImage:'https://invalid.test/foo.jpg'}}).length,0);
+  const dlr={code:'EN-DLR',name:'Delta Reign'};
+  assert.match(api.setImage(dlr),/712094_400w\.jpg/);
+  assert.match(api.searchSetImage({setCode:dlr.code,name:dlr.name}),/712094_400w\.jpg/);
+  assert.equal(api.imageSources({...dlr,name:'Another set'}).length,0);
+});

@@ -27,6 +27,33 @@ test('the search, contained-card bridge and detail share one exact JPY observati
   assert.equal((await b.CardCatalogRepairs.liveQuote('871082')).amount,3500);assert.equal(calls(),1);
   assert.match(detail.nameKo,/다이아몬드/);assert.equal(detail.setCode,'OP17');
 });
+test('OP18 DON uses the exact raw observation in its source currency across the grid and detail',async()=>{
+  const target=manifest.onepieceDon.find(card=>card.productId==='938674');
+  assert.equal(target.setCode,'OP18');
+  for(const [currency,amount] of [['USD',17],['JPY',2500],['KRW',22652]]){
+    const reply=response('938674',amount);
+    reply.grades.raw={lowest_ask:amount,currency,active_count:13};
+    const {b,calls}=context(reply);
+    const product=b.CardCatalogRepairs.reviewedProduct('938674');
+    const item=await b.ContainedCardPrices.prepareTarget({...target,brand:'onepiece',language:'ja',boxCode:'OP18'},
+      {services:{loadProducts:async()=>[product],loadOverrides:async()=>({}),loadDetails:async()=>({cards:{}})}});
+    const price=b.CardPriceFallback.resolve(item);
+    assert.equal(price.amount,amount);assert.equal(price.currency,currency);
+    const detail=await b.CardCatalogRepairs.quoteProduct(product);
+    assert.equal(detail.grades.raw.lowest_ask,amount);assert.equal(detail.currency,currency);
+    assert.equal(detail.grades.raw.currency,currency);assert.equal(detail.listingCount,13);assert.equal(calls(),1);
+  }
+});
+test('contradictory listings and unsupported currency never produce a reviewed quote',async()=>{
+  for(const raw of [{availability:'no-listing'},{active_count:0},{active_count:-1},{currency:'EUR'}]){
+    const reply=response('938674',17);Object.assign(reply.grades.raw,raw);
+    const {b}=context(reply);
+    assert.equal(await b.CardCatalogRepairs.liveQuote('938674'),null);
+  }
+  const reply=response('938674',17);reply.noListingGrades=['raw'];
+  const {b}=context(reply);
+  assert.equal(await b.CardCatalogRepairs.liveQuote('938674'),null);
+});
 test('no listings, wrong IDs and stale observations cannot fall back to a USD ask',async()=>{
   for(const reply of [response('871082',null),response('871081',3500),{...response('871082',3500),fetchedAt:'2020-01-01T00:00:00Z'}]){
     const {b}=context(reply);

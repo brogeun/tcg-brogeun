@@ -35,7 +35,7 @@
         nameLower:p.name.toLowerCase(),_productKind:p.kind,_brand:'pokemon',_grade:p.kind==='card'?'raw':undefined};
     });
   }
-  const rawLabel=p=>p?.packaging==='sealed'?'미개봉 · 1팩':p?.packaging==='opened'?'A급 · 개봉':'A급(미개봉)';
+  const rawLabel=p=>p?.packaging==='sealed'?'미개봉 · 1팩':p?.packaging==='opened'?'A급 · 개봉':'A급(싱글)';
   const packagingVariants=p=>p?.setCode==='FURBOX'&&p.number
     ? Object.values(snapshot?.products || {}).filter(row=>row.kind==='card'&&row.setCode===p.setCode&&row.number===p.number&&['opened','sealed'].includes(row.packaging)) : [];
   function renderVariants(p) {

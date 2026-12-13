@@ -10,7 +10,7 @@ test('published artwork reproduces the exact reviewed English set and sealed ide
 });
 test('Japanese packaging uses exact reviewed official URLs and all shared local assets exist',()=>{
  const review=read('config/japanese-packaging-images.json');assert.equal(review.entries.length,10);
- for(const row of review.entries){assert.equal(row.language,'ja');assert.equal(new URL(row.sourceUrl).origin,'https://www.pokemon-card.com');assert.equal(new URL(row.image).origin,'https://www.pokemon-card.com');assert.equal(row.image,row.originalImage);assert.equal(artwork.image({code:row.code}),row.image);assert.equal(artwork.kind({code:row.code}),'pack');}
+ for(const row of review.entries){assert.equal(row.language,'ja');assert.equal(new URL(row.sourceUrl).origin,'https://www.pokemon-card.com');assert.equal(new URL(row.image).origin,'https://www.pokemon-card.com');assert.equal(row.image,row.originalImage);assert.equal(artwork.originalImage({code:row.code}),row.image);assert.equal(artwork.image({code:row.code}),'/images/japanese-products/'+row.code+path.extname(row.image));assert.equal(artwork.kind({code:row.code}),'pack');}
  for(const image of Object.values(artwork.local))assert(fs.statSync(path.join(root,image)).size>0,image);
 });
 test('generated Japanese search uses the same artwork and does not add a price',()=>{

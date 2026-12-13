@@ -38,7 +38,7 @@ test('foreign, wrong-brand, boxes and unreviewed product IDs never borrow a Japa
   await api.hydratePrices(container(...rows.map(r=>host(r.id))),rows,format);assert.equal(calls,0);
 });
 test('identity, currency, freshness and transport failures retain the recorded quote',async()=>{
-  for(const value of [quote('882454'),quote('871082',3500,{grades:{raw:{lowest_ask:33,currency:'USD'}}}),quote('871082',3500,{fetchedAt:'2020-01-01T00:00:00Z'}),quote('871082',3500,{ok:false}),quote('871082',3500,{grades:{raw:{lowest_ask:'3500',currency:'JPY'}}}),null]){
+  for(const value of [quote('882454'),quote('871082',3500,{grades:{raw:{lowest_ask:33,currency:'EUR'}}}),quote('871082',3500,{fetchedAt:'2020-01-01T00:00:00Z'}),quote('871082',3500,{ok:false}),quote('871082',3500,{grades:{raw:{lowest_ask:'3500',currency:'JPY'}}}),null]){
     const api=setup(async()=>{if(!value)throw Error('offline');return {ok:true,json:async()=>value};}),h=host('871082');
     await api.hydratePrices(container(h),[row()],format);assert.equal(h.nodes['[data-card-price-main]'].textContent,'recorded main');
   }

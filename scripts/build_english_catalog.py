@@ -11,6 +11,17 @@ ROOT = Path(__file__).resolve().parent.parent
 STAGE = ROOT/'.cache/english-import'
 W, H, COLS, ROWS = 320, 448, 5, 4
 
+def catalog_entry(entry, cards):
+    row = {**entry, 'cardCount': len(cards)}
+    # The English cover manifest has priority. Keep the exact first card available
+    # as a labeled example for sets without a source logo, without loading a shard.
+    if not row.get('image') and cards:
+        card = cards[0]
+        if card.get('sourceImage') and card.get('language') == 'en' and card.get('setCode') == entry['code']:
+            row['cardExample'] = {key: card[key] for key in ('setCode', 'sourceId', 'name', 'sourceImage')}
+    return row
+
+
 def build(entry, output):
     data = json.loads((STAGE/'data/cards-by-set'/f"{entry['code']}.json").read_text(encoding='utf-8'))
     cards = data['cards']
@@ -45,7 +56,7 @@ def build(entry, output):
     path = output/'data/english-sets'/f"{entry['code']}.json"
     path.parent.mkdir(parents=True,exist_ok=True)
     path.write_text(json.dumps(data,ensure_ascii=False,separators=(',',':')),encoding='utf-8')
-    return {**entry,'cardCount':len(cards)}
+    return catalog_entry(entry, cards)
 
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--output',type=Path,default=ROOT);args=parser.parse_args()

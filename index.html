@@ -2570,25 +2570,25 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
 <script src="/assets/market-price-index.js?v=20261103-startup1"></script>
 <link rel="stylesheet" href="/assets/price-expanded.css?v=20261030-sidebar1">
 <script src="/assets/price-product-info.js?v=20260906-meta2"></script>
-<script src="/assets/card-catalog-repairs.js?v=20261108-source-images1"></script>
-<script src="/assets/contained-card-match.js?v=20261113-printings1"></script>
+<script src="/assets/card-catalog-repairs.js?v=20261213-photo-recovery"></script>
+<script src="/assets/contained-card-match.js?v=20261213-box-fixes"></script>
 <script src="/assets/japanese-card-names.js?v=20261026-display-fallback2"></script>
 <link rel="stylesheet" href="/assets/card-rarity-filters.css?v=20261101-picker1">
 <script src="/assets/card-rarity-filters.js?v=20261104-vintage-neo1"></script>
-<script src="/assets/japanese-set-artwork.js?v=20261106-vintage-contents1"></script>
-<script src="/assets/japanese-catalog.js?v=20261113-setmeta1"></script>
+<script src="/assets/japanese-set-artwork.js?v=20261213-mobile-covers"></script>
+<script src="/assets/japanese-catalog.js?v=20261213-box-fixes"></script>
 <script src="/assets/home-market.js?v=20260916-1"></script>
-<script src="/assets/anniversary-market.js?v=20261209-card-back"></script>
+<script src="/assets/anniversary-market.js?v=20261213-box-fixes"></script>
 <script src="/assets/card-artwork.js?v=20261104-modular1"></script>
-<script src="/assets/price-expanded.js?v=20261213-grade-v5"></script>
+<script src="/assets/price-expanded.js?v=20261213-box-fixes"></script>
 <script src="/assets/card-favorites.js?v=20261113-hubperf-r1"></script>
 <link rel="stylesheet" href="/assets/news-detail.css?v=20260907-news1">
 <script src="/assets/news-detail.js?v=20260908-links1"></script>
 <link rel="stylesheet" href="/assets/card-favorites.css?v=20260907-favorites1">
 <script src="/assets/card-search-client.js?v=20261113-search-pages1"></script>
-<script src="/assets/app-route-loader.js?v=20261213-artist-layout-grade-availability"></script>
+<script src="/assets/app-route-loader.js?v=20261213-photo-recovery"></script>
 <script src="/assets/portfolio-summary-client.js?v=20261104-modular1"></script>
-<script src="/assets/card-thumbnails.js?v=20261113-hubperf-r1"></script>
+<script src="/assets/card-thumbnails.js?v=20261213-photo-recovery"></script>
 <script>
 "use strict";
 
@@ -5776,7 +5776,7 @@ async function renderSlidePanel(productId, request = ++SLIDE_PANEL_REQUEST, card
     if(product.priceStatus==='no-listings')liveNoListingGrades.add('raw');
   }
   const topListing = !gradeUnavailable && marketSource?.status !== 'superseded' && product?._isTop10 && !product.reviewedPrice ? HomeMarket.quote(product) : null;
-  const rawLabel = product?.reviewedPrice ? 'A급(싱글)' : window.AnniversaryMarket?.rawLabel(anniversaryProduct) || 'A급(미개봉)';
+  const rawLabel = window.AnniversaryMarket?.rawLabel(anniversaryProduct || product) || 'A급(싱글)';
   const preferTopRaw = !isBox && (!!topListing || !!anniversaryProduct || !!product?.reviewedPrice);
   if (topListing && !liveNoListingGrades.has('raw')) { rawJpy = topListing.value; rawCur = topListing.currency; }
   if (liveNoListingGrades.has('psa10')) psa10Jpy = null;
@@ -7143,17 +7143,17 @@ function renderCardInfo() {
     </div>`;
     return;
   }
-  listEl.innerHTML = list.slice((CI_SET_PAGE-1)*CI_SET_PAGE_SIZE,CI_SET_PAGE*CI_SET_PAGE_SIZE).map(s => {
+  listEl.innerHTML = list.slice((CI_SET_PAGE-1)*CI_SET_PAGE_SIZE,CI_SET_PAGE*CI_SET_PAGE_SIZE).map((s, tileIndex) => {
     const isNolink = !!s.nolink;
     const safeName = escapeHtml(s.name || '');
     const {src:imgSrc,className:imgClass,style:imgStyle,caption:packageCaption} = cardInfoSetArtwork(s);
-    // onerror: 회색 background + 조용히 hide
+    const priority = tileIndex < 4 ? 'fetchpriority="high"' : '';
     const onerrorAttr = `onerror="this.onerror=null;this.style.opacity='0'"`;
     if (isNolink) {
       return `
         <div class="set-tile" style="opacity:0.7; cursor:default" title="${safeName} (연동 준비 중)">
           <div class="${imgClass}">
-            <img src="${imgSrc}" alt="${safeName}" loading="lazy" ${imgStyle} ${onerrorAttr}>
+            <img src="${imgSrc}" alt="${safeName}" loading="lazy" ${priority} ${imgStyle} ${onerrorAttr}>
           </div>
           <div class="set-tile-body">
             <div class="set-tile-code">${s.code}</div>
@@ -7165,7 +7165,7 @@ function renderCardInfo() {
     return `
       <div class="set-tile" role="button" tabindex="0" style="cursor:pointer" data-set-code="${s.code}" data-set-name="${safeName}" data-external-url="${escapeHtml(s.url || '')}" title="${safeName} 카드 보기">
         <div class="${imgClass}">
-          <img src="${imgSrc}" alt="${safeName}" loading="lazy" ${imgStyle} ${onerrorAttr}>
+          <img src="${imgSrc}" alt="${safeName}" loading="lazy" ${priority} ${imgStyle} ${onerrorAttr}>
         </div>
         <div class="set-tile-body">
           <div class="set-tile-code">${s.code}</div>
@@ -7231,7 +7231,7 @@ window.openSetGrid = async function(setCode, setName, externalUrl, viewState = {
     async function fetchSet(code) {
       const t = Math.floor(Date.now() / 3600000);
       const tryFetch = async (c) => {
-        const version = brand === 'pokemon' ? 'v=japanese-images-20261108-1&' : 'v=onepiece-official-20261031-1&';
+        const version = brand === 'pokemon' ? 'v=japanese-images-20261213-1&' : 'v=onepiece-official-20261213-1&';
         const r = await fetch(`/data/cards-by-set/${c}.json?${version}t=${t}`);
         if (!r.ok) return null;
         const text = await r.text();
@@ -7271,8 +7271,17 @@ window.openSetGrid = async function(setCode, setName, externalUrl, viewState = {
       return;
     }
     // Count/pages are computed after exact source metadata and rarity filtering.
+    const isJapanese151 = brand === 'pokemon' && setCode.toUpperCase() === 'SV2A';
+    const numberedCardCount = cards.length;
+    let mirrorEntries = null;
     if (brand === 'pokemon') {
-      const [,setMetadata] = await Promise.all([window.JapaneseCardNames?.ensureData(),window.JapaneseCatalog?.ensureSetMetadata(setCode)]);
+      // The exact set file already contains the card and artwork identities.
+      // Optional display metadata can recover on the next visit.
+      const [,setMetadata,mirrors] = await Promise.all([
+        window.JapaneseCardNames?.ensureDisplayData?.(),
+        window.JapaneseCatalog?.ensureSetMetadata(setCode).catch(() => null),
+        isJapanese151 ? window.JapaneseCatalog?.ensure151Mirrors?.() : null]);
+      mirrorEntries = mirrors;
       // The compact projection preserves exact-source ambiguity and only fills
       // missing rarity / numberless-card metadata. Images and prices stay intact.
       cards=window.JapaneseCatalog?.enrichSetCards(cards,setMetadata) || cards;
@@ -7280,12 +7289,14 @@ window.openSetGrid = async function(setCode, setName, externalUrl, viewState = {
     if (request !== CI_PANEL_REQUEST || !modal.classList.contains('open')) return;
     cards = await window.CardRarityFilters?.enrich(cards,{brand,setCode}) || cards;
     if (request !== CI_PANEL_REQUEST || !modal.classList.contains('open') || !modal.classList.contains('ci-panel')) return;
+    if (isJapanese151) cards = window.JapaneseCatalog?.expand151Mirrors?.(cards, mirrorEntries) || cards;
     const sourceCards = cards;
     viewState.rarities = window.CardRarityFilters?.selection(sourceCards, viewState.rarities) || [];
     cards = window.CardRarityFilters?.filter(sourceCards, viewState.rarities) || sourceCards;
     let pageCount = Math.max(1, Math.ceil(cards.length / CI_CARD_PAGE_SIZE));
     const selectedKey=String(viewState.cardKey || '');
     const selectedIndex=selectedKey ? cards.findIndex(card=>{
+      if (isJapanese151 && String(card.id) === selectedKey) return true;
       if ([card.number,card.fullId,card.officialId,card.sourceId,String(card.url||'').match(/\/cards\/(\d+)\//)?.[1]].filter(Boolean).some(key=>String(key)===selectedKey)) return true;
       const inventoryKey=selectedKey.match(/^JP:[^:]+:source-no-(\d+)$/);
       const inventoryNumber=card.inventoryNumber || String(card.name||'').match(/\bNo\.\s*(\d+)/)?.[1];
@@ -7296,7 +7307,7 @@ window.openSetGrid = async function(setCode, setName, externalUrl, viewState = {
     const renderPage = () => {
     viewState.page = page;
     document.getElementById('setGridContent').innerHTML = `
-      <div class="ci-rarity-summary"><div class="ci-panel-summary">총 ${sourceCards.filter(c=>!c.isBundle).length} 카드 수록${sourceCards.some(c=>c.isBundle)?' · 묶음 시세 별도 포함':''}${viewState.rarities.length?' · 필터 '+cards.length+'장':''} <span>카드를 클릭하여 시세를 확인해보세요 · ${page} / ${pageCount} 페이지</span></div><div id="ciRarityFilters"></div></div>
+      <div class="ci-rarity-summary"><div class="ci-panel-summary">${isJapanese151 ? '카드 번호 '+numberedCardCount+'종 · '+(mirrorEntries ? '판본 포함 '+sourceCards.length+'장' : '미러 판본 목록 불러오기 지연') : '총 '+sourceCards.filter(c=>!c.isBundle).length+' 카드 수록'}${sourceCards.some(c=>c.isBundle)?' · 묶음 시세 별도 포함':''}${viewState.rarities.length?' · 필터 '+cards.length+'장':''} <span>카드를 클릭하여 시세를 확인해보세요 · ${page} / ${pageCount} 페이지</span></div><div id="ciRarityFilters"></div></div>
       <div class="set-card-grid">
         ${cards.slice((page - 1) * CI_CARD_PAGE_SIZE, page * CI_CARD_PAGE_SIZE).map((c,cardIndex) => {
           // baseNumber 우선 (variant 없는 base) — 매칭에 사용. 없으면 number 에서 추출
@@ -7319,29 +7330,29 @@ window.openSetGrid = async function(setCode, setName, externalUrl, viewState = {
           const externalUrl = c.image || '';
           const fullId = c.fullId || c.number || '';
           const cardBrand = brand;
-          const localizedName=brand==='pokemon' && window.JapaneseCardNames ? JapaneseCardNames.title({...c,brand:'pokemon'}) : c.nameKo || c.name || displayNum;
+          const localizedName=brand==='pokemon' && window.JapaneseCardNames ? JapaneseCardNames.title({...c,brand:'pokemon',name:c.baseDisplayName || c.name}) : c.nameKo || c.baseDisplayName || c.name || displayNum;
           const isOnePiece = externalUrl.includes('onepiece-cardgame.com') || fullId.match(/^(OP|EB|ST|PRB)\d+/i);
           const localPath = (isOnePiece && fullId) ? `images/onepiece/${fullId}.png` : '';
           // 캐시 이미지가 있으면 먼저 표시하고 원본 URL을 대체 경로로 유지한다.
           let primarySrc = c.localImage || (externalUrl.startsWith('https://www.onepiece-cardgame.com/images/cardlist/card/') ? '/api/img?u='+encodeURIComponent(externalUrl) : externalUrl);
-          let fallbackSrc = c.localImage ? (externalUrl || localPath) : localPath;
+          let fallbackSrc = c.localImage ? (c.imageSourceUrl || externalUrl || localPath) : localPath;
           // 외부 URL 없으면 로컬 만 사용
           if (!primarySrc && localPath) primarySrc = localPath;
           // 외부 URL 과 로컬 둘 다 동일이면 fallback 의미 없음
           if (primarySrc === fallbackSrc) fallbackSrc = '';
           const onerrorAttr = fallbackSrc
-            ? `onerror="this.onerror=function(){this.onerror=null;this.style.opacity='0';};this.src='${escapeHtml(fallbackSrc)}'"`
+            ? `data-fallback-src="${escapeHtml(fallbackSrc)}" onerror="this.onerror=function(){this.onerror=null;this.style.opacity='0';};this.src=this.dataset.fallbackSrc"`
             : `onerror="this.onerror=null;this.style.opacity='0'"`;
           return `
-          <div class="set-card-item" role="button" tabindex="0" aria-label="${escapeHtml(localizedName)} 시세 보기"
+          <div class="set-card-item" role="button" tabindex="0" aria-label="${escapeHtml(isJapanese151 && c.versionLabel ? localizedName+' · '+c.versionLabel : localizedName)} 시세 보기"
                data-card-index="${(page-1)*CI_CARD_PAGE_SIZE+cardIndex}"
-               data-card-name="${escapeHtml(localizedName)}"
+               data-card-name="${escapeHtml(isJapanese151 && c.versionLabel ? localizedName+' · '+c.versionLabel : localizedName)}"
                ${['M6a','MF','FURBOX'].includes(setCode) ? `data-anniversary-ids="${escapeHtml(JSON.stringify(c.marketIds || []))}"` : ''}
                data-card-search="${escapeHtml(searchKey)}"
                data-card-identity="${escapeHtml(JSON.stringify({brand:cardBrand,language:'ja',boxCode:setCode,setCode:cardSetCode,number:c.number || '',baseNumber:c.baseNumber || '',fullId:c.fullId || '',id:c.id || '',name:c.name || '',rarity:c.rarity || '',rarityOriginal:c.rarityOriginal,rarityDisplayLabel:c.rarityDisplayLabel,rarityNotApplicable:c.rarityNotApplicable,raritySourceUnlisted:c.raritySourceUnlisted,rarityReferenceValue:c.rarityReferenceValue,rarityReferenceUnlisted:c.rarityReferenceUnlisted,rarityReferenceConflict:c.rarityReferenceConflict,rarityReferenceDisagreement:c.rarityReferenceDisagreement,rarityEvidence:c.rarityEvidence,rarityDisclosureStatus:c.rarityDisclosureStatus,rarityDisclosureEvidence:c.rarityDisclosureEvidence,sourceUrl:c.sourceUrl || c.url || '',currentSourceUrl:c.currentSourceUrl || '',officialId:c.officialId || '',sourceCategory:c.sourceCategory || '',acquisition:c.acquisition || '',sourceId:c.sourceId || '',image:c.image || '',bundle:!!c.isBundle,cardType:c.cardType || '',finish:c.finish || '',marketLinkPolicy:c.marketLinkPolicy || '',unprintedNumber:!!c.unprintedNumber,inventoryNumber:c.inventoryNumber || '',variant:c.variant || ''}))}"
                data-card-variant="${escapeHtml(variantSuffix)}">
             <div class="set-card-img" style="background:#f3f4f6">
-              ${primarySrc ? `<img src="${escapeHtml(primarySrc)}" alt="${escapeHtml(localizedName)}" loading="lazy" referrerpolicy="no-referrer" ${onerrorAttr}>` : `<span style="padding:12px;text-align:center;font-size:12px;color:var(--ink-sub)">${escapeHtml(localizedName)}<br>이미지 준비 중</span>`}
+              ${primarySrc ? `<img src="${escapeHtml(primarySrc)}" alt="${escapeHtml(localizedName)}" loading="lazy" ${cardIndex < 4 ? 'fetchpriority="high"' : ''} referrerpolicy="no-referrer" ${onerrorAttr}>` : `<span style="padding:12px;text-align:center;font-size:12px;color:var(--ink-sub)">${escapeHtml(localizedName)}<br>이미지 준비 중</span>`}
             </div>
             ${cardBrand==='pokemon'||cardBrand==='onepiece'?`<div class="set-card-name" style="padding:8px 8px 0;text-align:center;font-size:12px;overflow-wrap:anywhere">${escapeHtml(localizedName)}</div>`:''}
             <div class="set-card-num">${escapeHtml(displayNum)}${c.versionLabel ? `<br>${escapeHtml(c.versionLabel)}` : ''}</div>
@@ -7519,9 +7530,23 @@ let _LAST_OPENED_SET = null;
 let activeSetEntry = false;
 let setBackPending = false;
 
+// Only a shared English link owns these query parameters. Keep each history
+// entry aligned with its visible card, grid or list without losing other keys.
+function englishSetUrl(english) {
+  if (!location.search || location.hash !== '#cardinfo') return location.href;
+  const url = new URL(location.href);
+  if (!url.searchParams.get('set')?.startsWith('EN-')) return location.href;
+  if (english) url.searchParams.set('set', english.code);
+  else url.searchParams.delete('set');
+  if (english?.cardId != null) url.searchParams.set('card', english.cardId);
+  else url.searchParams.delete('card');
+  return url.href;
+}
+
 function writeSetHistory(view, replace = false) {
   const state = {...history.state, tcgSetView:view};
-  history[replace ? 'replaceState' : 'pushState'](state, '', location.href);
+  const href = view.english ? englishSetUrl(view.english) : location.href;
+  history[replace ? 'replaceState' : 'pushState'](state, '', href);
   activeSetEntry = true;
 }
 
@@ -7610,7 +7635,7 @@ async function openJapaneseCatalogueCard(card) {
   const ready=await go('cardinfo');
   if(ready?.cancelled||ready?.ready===false||request!==SLIDE_PANEL_REQUEST||document.body.dataset.page!=='cardinfo')return;
   renderCardInfo();
-  return openSetGrid(set.code,set.name,set.url || '',{cardKey:card.kind==='card' ? card.fullId || card.officialId || card.number || card.sourceId : ''});
+  return openSetGrid(set.code,set.name,set.url || '',{cardKey:card.kind==='card' ? (brand==='pokemon' && code==='SV2A' && card.productId) || card.fullId || card.officialId || card.number || card.sourceId : ''});
 }
 
 // Printed Japanese cards keep one current price source and their original artwork.
@@ -10447,6 +10472,11 @@ function closeAnyModal() {
   const modal = document.getElementById('anyModal');
   if (modal?.classList.contains('ci-panel')) {
     CI_PANEL_REQUEST++;
+    // Back to the list or dismissal while the linked set is still fetching.
+    if (!history.state?.tcgSetView && modal.querySelector('[data-enc-close]')) {
+      const href = englishSetUrl(null);
+      if (href !== location.href) history.replaceState(history.state, '', href);
+    }
     modal._ciOpener?.focus?.({preventScroll:true});
   }
   if (modal) modal.classList.remove('open');
@@ -11587,7 +11617,7 @@ if(window.CardThumbnails){
 
 // </script>
 <script src="/assets/promo-search.js?v=20261013-promo1"></script>
-<script src="/assets/search-modal.js?v=20261211-scroll10"></script>
+<script src="/assets/search-modal.js?v=20261213-photo-recovery"></script>
 
 <!-- TCGHUB_CHIIKAWA_START -->
 <!-- TCGHUB_CHIIKAWA_END -->

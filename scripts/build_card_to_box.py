@@ -122,15 +122,28 @@ def main():
                     return str(c.get('id'))
         return str(pool[0].get('id')) if pool else None
 
+    # Reviewed artworks and their prior false matches must follow the same
+    # per-printing identity used by the box contents and static search index.
+    proofs = load_json(ROOT / "data" / "contained-printing-reviews.json")["links"]
+    reviewed = {(p["boxCode"], p["fullId"]) for p in proofs if p["brand"] == "onepiece"}
+    reviewed_ids = {str(p[key]) for p in proofs if p["brand"] == "onepiece"
+                    for key in ("id", "rejectedProductId") if p.get(key)}
+    index = {(c["boxCode"], c["fullId"]): c.get("productId") for c in
+             load_json(ROOT / "data" / "onepiece-official-search.json")["cards"]}
+    authoritative = {key: product for key, product in index.items()
+                     if key in reviewed or product in reviewed_ids}
+
     # 각 box 의 카드 → SNKRDUNK ID 매핑 후 reverse
     card_to_box = defaultdict(list)
     total_cards = 0
     matched_cards = 0
 
-    OP_SETS = list(BOX_LABELS.keys())
-
-    for code in OP_SETS:
-        p = JSON_DIR / f"{code}.json"
+    set_rows = load_json(ROOT / "data" / "onepiece-official-manifest.json")["sets"]
+    sets = {row["code"]: row for row in set_rows}
+    additional_sets = sorted({code for code, _ in authoritative} - BOX_LABELS.keys())
+    for code in [*BOX_LABELS, *additional_sets]:
+        source = sets.get(code, {})
+        p = JSON_DIR / f"{source.get('fileCode') or code}.json"
         if not p.exists():
             continue
         d = load_json(p)
@@ -139,7 +152,10 @@ def main():
             full = c.get('fullId', '')
             card_set = c.get('setCode', code)
             # 박스 카드는 그 박스 코드와 같은 카드만 (재록 X)
-            if code != 'OP18' and card_set.upper() != code.upper() and not (code == 'EB05' and c.get('marketSource') == 'snkrdunk'):
+            key = (code, full)
+            if code not in BOX_LABELS and key not in authoritative:
+                continue
+            if key not in authoritative and code != 'OP18' and card_set.upper() != code.upper() and not (code == 'EB05' and c.get('marketSource') == 'snkrdunk'):
                 continue
             base = c.get('baseNumber') or ''
             variant = full.split('_')[1].lower() if '_' in full else ''
@@ -148,6 +164,11 @@ def main():
                       else find_match(card_set, base, variant))
             if code == 'OP18':
                 snk_id = c.get('productId') if c.get('cardType') == 'DON' else overrides.get(full.upper())
+            if key in authoritative:
+                snk_id = authoritative[key]
+            elif snk_id in reviewed_ids:
+                # A heuristic cannot attach a reviewed product to another artwork.
+                continue
             if not snk_id:
                 continue
             matched_cards += 1
@@ -155,7 +176,7 @@ def main():
             # box 정보 추가 (중복 제거)
             box_info = {
                 'setCode': code,
-                'setName': BOX_LABELS.get(code, code),
+                'setName': BOX_LABELS.get(code) or source.get('name') or code,
                 'cardSetCode': card_set,
                 'variant': variant or 'base',
                 'cardName': c.get('name', ''),

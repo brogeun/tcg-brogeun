@@ -22,7 +22,7 @@ function fixture({registered=false}={}) {
   // synthetic manifest labels must not depend on newly registered real boxes.
   if(!registered)initial.data.onepiece=initial.data.onepiece.filter(row=>!['PRB01','ST01'].includes(row.code));
   fs.writeFileSync(path.join(root,'index.html'),page.replace(initial.source,'const CARDINFO = '+JSON.stringify(initial.data,null,2)+';'));
-  for (const name of ['japanese-card-names','card-catalog-repairs','japanese-catalog','onepiece-official-catalog','anniversary-market','promo-search'])
+  for (const name of ['japanese-card-names','card-catalog-repairs','japanese-set-artwork','japanese-catalog','onepiece-official-catalog','anniversary-market','promo-search'])
     fs.copyFileSync(path.join(repository,'assets',name+'.js'),path.join(root,'assets',name+'.js'));
   const write = (name,data) => fs.writeFileSync(path.join(root,'data',name+'.json'),JSON.stringify(data));
   const card = (id,name,extra={}) => ({id,name,brand:'pokemon',kind:'card',language:'ja',thumbnailUrl:'/images/'+id+'.png',productNumber:'pkmn-tcg-sv4k-001',...extra});
@@ -125,6 +125,27 @@ test('registered starter products retain the same exact ID, label and destinatio
     assert.equal(printed.productId,null);
     assert.equal(printed.minPrice,null,'A registered box quote must not become its individual card price');
     assert(printed.href.includes('set=ST01&card='));
+  } finally {fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('Japanese box search uses the same reviewed cover as the card-information list', async () => {
+  const root=fixture();
+  try {
+    const cataloguePath=path.join(root,'data/japanese-catalog.json');
+    const catalogue=JSON.parse(fs.readFileSync(cataloguePath,'utf8'));
+    const artwork=require('../assets/japanese-set-artwork.js');
+    const boxes=['EBB','SC','DS','SD','CP3','CP1'].map(code=>({code,name:code,image:'/images/sets/'+code+'.jpg'}));
+    catalogue.sets.push(...boxes);
+    fs.writeFileSync(cataloguePath,JSON.stringify(catalogue));
+    const rows=new Map(unpack(await compileSnapshot(root)).map(row=>[row.id,row]));
+    for(const box of boxes){
+      const result=rows.get('JPSET:'+box.code);
+      assert.equal(result.kind,'box');
+      assert.equal(result.thumbnailUrl,artwork.image(box));
+      assert.notEqual(result.thumbnailUrl,box.image);
+      assert.equal(result.minPrice,null);
+      assert.equal(result.href,'/?set='+box.code+'#cardinfo');
+    }
   } finally {fs.rmSync(root,{recursive:true,force:true});}
 });
 

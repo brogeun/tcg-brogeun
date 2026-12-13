@@ -14,6 +14,11 @@
     '[data-original-only]', '[data-thumbnail-disabled]',
   ].join(',');
   const states = new WeakMap(), originals = new Map(), MAX_ORIGINALS = 512;
+  const recoveries = new WeakMap();
+  const recoverySelector = [
+    selector, 'img.ci-panel-thumb', 'img.tci-box-thumbnail', '.enc-set-image img',
+    '.enc-art img', '.ci-card-detail img', '.px-art img', '#slideCardImg img',
+  ].join(',');
 
   function smaller(value) {
     if (typeof value !== 'string') return '';
@@ -41,6 +46,8 @@
   const source = image => image?.getAttribute?.('src') || image?.src || '';
   function original(value) {
     if (typeof value === 'string') return originals.get(value) || value;
+    const recovery = recoveries.get(value);
+    if (recovery && source(value) === recovery.retry) return recovery.original;
     const displayed = window.CardArtwork?.proxyOriginal?.(value);
     if (displayed) return displayed;
     const current = source(value), saved = value?.getAttribute?.('data-original-src');
@@ -50,6 +57,45 @@
     // evicts an older entry. Do not mistake an unrelated fallback for that image.
     if (saved && (current === saved || smaller(saved) === current)) return saved;
     return current;
+  }
+
+  function retrySource(failed, image) {
+    const url = new URL(failed, location.href);
+    if (url.origin === location.origin) {
+      if (/^\/images\/(?:box2?|sets|onepiece(?:-official|-products)?|japanese-products|pokemon(?:-vintage|-contained|-cn|-en-sheets)?)\//.test(url.pathname)
+          && !url.searchParams.has('artRetry')) {
+        url.searchParams.set('artRetry', '1');
+        return url.pathname + url.search;
+      }
+    }
+    if (/^https:\/\/cdn\.snkrdunk\.com\/upload_bg_removed\/[a-z0-9._-]+\.(?:webp|png|jpe?g)(?:\?size=[sml])?$/i.test(failed)
+        && !image.hasAttribute('data-artwork-direct')) {
+      return '/api/img?u=' + encodeURIComponent(failed);
+    }
+    return '';
+  }
+
+  // Capture before the list's final hide/remove handler. An existing size=m
+  // thumbnail gets its original first. Never retry a different card or edition.
+  function recoverImage(event) {
+    const image = event.target;
+    if (image?.tagName !== 'IMG' || !image.isConnected || !image.matches(recoverySelector) ||
+        image.hasAttribute('srcset')) return;
+    const failed = source(image);
+    const prior = recoveries.get(image);
+    if (!failed || prior?.retry === failed) {
+      recoveries.delete(image);
+      return;
+    }
+    const state = states.get(image);
+    if (state && failed === state.thumbnail && !state.retried) return;
+    let retry;
+    try { retry = retrySource(failed, image); } catch { return; }
+    if (!retry || retry === failed) return;
+    event.stopImmediatePropagation();
+    recoveries.set(image, {original:original(image), retry});
+    image.referrerPolicy = 'no-referrer';
+    image.setAttribute('src', retry);
   }
 
   const escapeAttribute = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -110,6 +156,6 @@
     return changed;
   }
 
-  // No initial scan, observer, timer, image prefetch or route listener is installed.
+  globalThis.document?.addEventListener?.('error', recoverImage, true);
   window.CardThumbnails = Object.freeze({apply, original, attributes, selector, smaller});
 })();

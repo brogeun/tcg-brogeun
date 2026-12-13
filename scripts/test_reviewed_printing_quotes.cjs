@@ -12,7 +12,7 @@ const unavailable={ok:false};
 function card(set,number){
   const source=read('cards-by-set/'+set).cards.find(row=>(row.fullId||row.number)===number);
   assert(source,set+' '+number);
-  return {...source,brand:set.startsWith('OP')?'onepiece':'pokemon',language:'ja',boxCode:set,setCode:source.setCode||set,bundle:!!source.isBundle};
+  return {...source,brand:source.brand||(/^(?:OP|EB)\d+$/.test(set)?'onepiece':'pokemon'),language:'ja',boxCode:set,setCode:source.setCode||set,bundle:!!source.isBundle};
 }
 const sourceServices=loadLiveQuote=>({match,fallback,loadProducts:async()=>products,
   loadArtworkBindings:async()=>registry,loadOverrides:async()=>({}),loadDetails:async()=>({cards:{}}),loadLiveQuote,
@@ -74,5 +74,22 @@ test('LEGEND halves never receive the other half or the set quote as their own p
     assert.deepEqual(out.offers.filter(o=>o.kind==='set').map(o=>o.id).sort(),sets.sort());
     for(const offer of out.offers)assert.equal(offer.quote.amount,Number(offer.id));
     assert.match(fallback.render(out,{convert:a=>a}),/두 장 세트 가격/);
+  }
+});
+
+test('reviewed artwork rejects stale or mismatched market products even with the same printed number', () => {
+  const corrected = registry.links.filter(proof => proof.brand === 'onepiece' && proof.rejectedProductId);
+  assert.equal(corrected.length, 44);
+  const originalOverrides = read('onepiece-card-overrides');
+  for (const proof of corrected) {
+    const key = proof.boxCode + ':' + proof.fullId;
+    assert.notEqual(proof.id, proof.rejectedProductId);
+    assert.equal(originalOverrides[proof.fullId.toUpperCase()], undefined);
+    const identity = bridge.targetFor(card(proof.boxCode, proof.fullId));
+    const candidates = [proof.id, proof.rejectedProductId].map(id => products.find(p => p.id === id));
+    for (const stale of [[candidates[1]], [{...candidates[0], thumbnailUrl:'https://cdn.snkrdunk.com/other.webp'}, candidates[1]]]) {
+      const reviewed = bridge.reviewedArtworkLinks([identity], stale, registry, match);
+      assert.equal(match.createResolver(stale, reviewed)(identity).id, null, key);
+    }
   }
 });

@@ -289,11 +289,16 @@
       // Include the reviewed PSA 10 history alongside the generated English search index.
       const rayquazaTerms='메가레쿠쟈 레쿠자 레쿠쟈 메가레쿠자 mega rayquaza ex mhr psa 10 delta reign 141/103';
       if(language==='en' && category!=='box' && q.toLowerCase().split(/\s+/).every(term=>rayquazaTerms.includes(term))){
-        unique.set('EN-DLR-141-PSA10',{id:'EN-DLR-141-PSA10',kind:'card',marketReport:true});
+        const id='EN-DLR:me06-141';
+        unique.set(id,{id,kind:'card',marketReport:true});
       }
       if(japanese) japanese.results.forEach(c=>unique.set(c.id,c));
       else if(chinese) chinese.forEach(c=>{if(category==='all'||c.kind===category)unique.set(c.setCode+':'+c.kind+':'+c.id,c)});
-      else if(english) EnglishSearch.search(english,q,category).forEach(c=>unique.set(c.id,c));
+      else if(english){
+        for(const card of EnglishSearch.search(english,q,category)){
+          if(!unique.has(card.id))unique.set(card.id,card);
+        }
+      }
       else {
       searchCards(q,Infinity).forEach(raw=>{const c=normalized.get(raw.id);if(c&&(category==='all'||c.kind===category))unique.set(c.id,c)});
       // ID-based Korean box names also remain searchable after metadata enrichment.
@@ -313,7 +318,11 @@
         const safe=escapeHtml;
         if(c.marketReport)return '<a class="gs-row" data-kind="card" href="/?set=EN-DLR&amp;card=me06-141#cardinfo"><img class="gs-thumb" alt="" src="https://assets.pokemon.com/static-assets/content-assets/cms2/img/cards/web/ME06/ME06_EN_141.png"><div><div class="gs-name">메가레쿠쟈 ex · PSA 10</div><div class="gs-meta">영판 · Delta Reign · 141/103</div></div><span class="gs-price">약 +981%<small style="display:block">11.30 기준</small></span></a>';
         if(c.language==='en') {
-          const image=c.kind==='card' ? '<span class="gs-thumb gs-en-art">'+EnglishCatalog.art(c)+'</span>' : (/^https:\/\//.test(c.thumbnailUrl||'') ? '<img class="gs-thumb" loading="lazy" '+imageAttributes(c.thumbnailUrl)+' alt="">' : '<span class="gs-thumb"></span>');
+          const image=c.kind==='card'
+            ? '<span class="gs-thumb gs-en-art">'+EnglishCatalog.art(c)+'</span>'
+            : EnglishCatalog.searchSetImage?.(c) || (c.thumbnailUrl
+              ? '<img class="gs-thumb" loading="lazy" '+imageAttributes(c.thumbnailUrl)+' alt="">'
+              : '<span class="gs-thumb"></span>');
           return '<a class="gs-row" data-id="'+safe(c.id)+'" data-language="en" data-kind="'+c.kind+'" href="'+safe(EnglishSearch.href(c))+'">'+image+'<div style="min-width:0"><div class="gs-name" title="'+safe(c.displayName+' / '+c.name)+'">'+safe(c.name)+'</div><div class="gs-meta">영판 · '+(c.kind==='box'?'박스 · 수록 목록':safe(c.number))+' · '+safe(c.setName)+'</div></div><span class="gs-price">'+(c.kind==='box'?'수록 카드':'상세 보기')+'</span></a>';
         }
         if(c.language==='zh-CN') {

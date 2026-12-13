@@ -3,8 +3,8 @@ const fs=require('fs'),path=require('path');
 const root=path.resolve(__dirname,'..'),read=p=>JSON.parse(fs.readFileSync(path.join(root,p),'utf8'));
 const match=require('../assets/contained-card-match.js'),bridge=require('../assets/contained-card-prices.js'),repairs=require('../assets/card-catalog-repairs.js');
 repairs.configure(read('data/card-catalog-repairs.json'));
-const manifest=read('data/onepiece-official-manifest.json'),overrides=read('data/onepiece-card-overrides.json'),bindings=read('data/contained-card-market-links.json');
-bindings.links.push(...read('data/onepiece-reviewed-promo-links.json').links);
+const manifest=read('data/onepiece-official-manifest.json'),overrides=read('data/onepiece-card-overrides.json'),bindings=bridge.mergeArtworkBindings(
+ read('data/contained-card-market-links.json'),read('data/onepiece-reviewed-promo-links.json'),read('data/contained-printing-reviews.json'));
 const products=bridge.mergeSetProducts(repairs.products(read('data/all-cards.json').details),read('data/onepiece-eb05-market.json').products);
 const cards=[];let linked=0;
 const categoryLabel={promotion:'프로모 프로모션',limited_product:'한정상품 프리미엄',starter:'스타트덱',family_deck:'패밀리 덱',booster:'부스터',extra_booster:'엑스트라 부스터',premium_booster:'프리미엄 부스터'};

@@ -459,8 +459,10 @@ def build(root):
     manifest['navigationVersion'] = 1
     try:
         from official_card_contents import augment
+        from printed_card_languages import apply_printed_language
     except ModuleNotFoundError:
         from scripts.official_card_contents import augment
+        from scripts.printed_card_languages import apply_printed_language
     augment(root, manifest, outputs)
     try:
         from retailer_card_printings import augment_retailer
@@ -475,6 +477,13 @@ def build(root):
     repair_payload(manifest, reviewed_images)
     for _, payload in outputs:
         repair_payload(payload, reviewed_images)
+        for card in payload['cards']:
+            apply_printed_language(card)
+    try:
+        from box_navigation_metadata import annotate
+    except ModuleNotFoundError:
+        from scripts.box_navigation_metadata import annotate
+    annotate(manifest)
     # Full per-set payloads retain source metadata. The navigation manifest
     # needs only one copy of a title and can omit empty optional values.
     for game in manifest['games']:
@@ -578,6 +587,13 @@ def validate(root):
                         raise ValueError('Invalid box members')
                     if any(members[identity]['sourceGame'] != box['sourceGame'] for identity in ids):
                         raise ValueError('Box mixes source games')
+                    if box.get('referenceSetId'):
+                        reference = members.get(box['referenceSetId'], {})
+                        if (ids or reference.get('sourceGame') != box['sourceGame']
+                                or reference.get('coverage') != 'official-product-list'
+                                or reference.get('inclusionScope') != 'product'
+                                or reference.get('cardCount') != box.get('referenceCardCount')):
+                            raise ValueError('Invalid reprint reference')
                     market_ids, market_sets = box.get('marketCardIds', []), box.get('marketSetIds', [])
                     if (len(market_ids) != len(set(market_ids)) or any(sid not in members or members[sid]['sourceGame'] != box['sourceGame'] for sid in market_sets)
                             or any(str(identity) not in seen_ids for identity in market_ids)):

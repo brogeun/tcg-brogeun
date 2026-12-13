@@ -51,3 +51,39 @@ test('source markup remains syntactically valid and details contain acquisition 
  const grid=html.slice(html.indexOf('window.openSetGrid = async'),html.indexOf('async function getBoxIdBySetCode'));
  assert(!grid.includes('data-contained-price'));assert(!grid.includes('cpf-priced'));
 });
+
+test('registered local One Piece artwork reaches both the box grid and Japanese search', () => {
+  const registry = read('config/onepiece-local-artworks.json');
+  const byId = new Map(search.cards.map(row => [row.officialId, row]));
+  for (const set of manifest.sets) {
+    const inventory = read('data/cards-by-set/' + (set.fileCode || set.code) + '.json');
+    for (const card of inventory.cards) {
+      if (!card.officialId) continue;
+      const reviewed = registry[card.officialId]?.image;
+      if (reviewed) assert.equal(card.localImage, reviewed, card.officialId);
+      if (card.localImage) assert.equal(byId.get(card.officialId)?.image, card.localImage, card.officialId);
+    }
+  }
+  assert.equal(byId.get('OP18-001')?.image, '/images/onepiece-official/OP18-001.webp');
+  assert.equal(byId.get('EB01-023_p2')?.image, '/images/onepiece/EB01-023_p2.png');
+  assert.equal(byId.get('ST38-001')?.image, '/images/onepiece-official/ST38-001.webp');
+});
+
+// The official inventory build has both generated indexes and runs before publication.
+test('each corrected printing and its sibling keep distinct search and reverse box links', () => {
+  const registry = read('data/contained-printing-reviews.json');
+  const corrected = registry.links.filter(proof => proof.brand === 'onepiece' && proof.rejectedProductId);
+  assert.equal(corrected.length, 44);
+  const entries = new Map(search.cards.map(c => [c.boxCode + ':' + c.fullId, c]));
+  const boxes = read('data/card-to-box.json').cards;
+  for (const proof of corrected) {
+    const key = proof.boxCode + ':' + proof.fullId;
+    const correctedCard = entries.get(key);
+    const sibling = entries.get(proof.retainedPrinting);
+    assert.equal(correctedCard?.productId, proof.id, key);
+    assert.equal(sibling?.productId, proof.rejectedProductId, proof.retainedPrinting);
+    for (const entry of [correctedCard, sibling]) {
+      assert.ok(boxes[entry.productId]?.some(b => b.setCode === entry.boxCode && b.cardImage === entry.sourceImage), entry.fullId);
+    }
+  }
+});

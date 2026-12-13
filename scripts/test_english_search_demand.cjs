@@ -16,8 +16,8 @@ function search(h){
   const source=fs.readFileSync(path.join(root,'assets/search-modal.js'),'utf8'),end=source.indexOf('  window.openGlobalSearch=open;');
   assert(end>0);
   vm.runInContext(source.slice(0,end)+`window.__searchDemand={render,
-    setup(next){language=next;category='all';input={value:'English'};modal={hidden:false};list={innerHTML:'',scrollTop:0,replaceChildren(){this.innerHTML='';}};count={textContent:''};},
-    markup:()=>list.innerHTML};})();`,h.ctx);
+    setup(next,query='English',kind='all'){language=next;category=kind;input={value:query};modal={hidden:false};list={innerHTML:'',scrollTop:0,replaceChildren(){this.innerHTML='';}};count={textContent:''};},
+    markup:()=>list.innerHTML, count:()=>count.textContent};})();`,h.ctx);
   return {api:h.ctx.__searchDemand,indexCalls:()=>indexCalls};
 }
 
@@ -59,4 +59,31 @@ test('the actual published English metadata stays idle until demand and is read 
   assert.equal(requested.length,3);assert.equal(new Set(requested).size,3);
   assert.equal(bytes,[...files.values()].reduce((total,body)=>total+body.length,0));
   await h.ctx.EnglishCatalog.ensureData();await h.ctx.EnglishCatalog.ensureImages();assert.equal(requested.length,3,'Warm demand reuses all three original snapshots');
+});
+
+test('Delta Reign search counts a reviewed PSA 10 card once in every applicable filter',async()=>{
+  const h=fixture({page:'home'}),s=search(h);
+  vm.runInContext(fs.readFileSync(path.join(root,'assets/english-search.js'),'utf8'),h.ctx);
+  const api=h.ctx.EnglishSearch;
+  const file=path.join(root,'data/english-search.json');
+  // The startup-only checkout omits the full price/search index.
+  const index=fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):{
+    schemaVersion:1,images:[],sets:[{code:'EN-DLR',name:'Delta Reign',cards:Array.from({length:141},(_,i)=>{
+      const n=String(i+1).padStart(3,'0');
+      return ['me06-'+n,n==='141'?'Mega Rayquaza ex':'English Card','',n+'/103',n];
+    })}]
+  };
+  const dlr=index.sets.find(set=>set.code==='EN-DLR');
+  const rows=api.decode({...index,sets:[dlr]});
+  api.ensureData=async()=>rows;
+  for(const [query,kind,total] of [['Delta Reign','all',142],['Delta Reign','box',1],
+                                   ['Delta Reign','card',141],['141/103','card',1],['PSA 10','card',1]]){
+    s.api.setup('en',query,kind);await s.api.render();
+    assert.ok(s.api.count().startsWith(total+'개 결과'),[query,kind,s.api.count()].join(' '));
+    if(kind==='box')assert.match(s.api.markup(),/712094_400w\.jpg/);
+    if(query==='141/103'||query==='PSA 10'){
+      assert.equal((s.api.markup().match(/card=me06-141#cardinfo/g)||[]).length,1);
+      assert.match(s.api.markup(),/PSA 10/);
+    }
+  }
 });

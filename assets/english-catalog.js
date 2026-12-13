@@ -1,7 +1,7 @@
 /* English data uses the Japanese catalog panel and price-detail styles. */
 (() => {
   'use strict';
-  const VERSION='20261108-photo2',cache=new Map(),size=24,cardsPerPage=18;
+  const VERSION='20261213-en-cover',cache=new Map(),size=24,cardsPerPage=18;
   let setImageManifest=null,ready=null,imageReady=null,renderRequest=0;
   let lastSetQuery=null;
   let catalog=null,names={},language=window.ChineseCatalog?.initialLanguage||'ja',page=1,active=null,currentCard=null,cardPage=1,cardQuery='',cardRarities=[],cardScroll=0,request=0,opener=null;
@@ -24,6 +24,13 @@
     if(!/^\d+$/.test(String(productId||''))||!Object.hasOwn(SET_IMAGE_LABELS,kind)||kind==='logo')return false;
     return new RegExp('^https://(?:product-images\\.tcgplayer\\.com/(?:fit-in/\\d+x\\d+/)?'+productId+'\\.(?:jpg|png|webp)|tcgplayer-cdn\\.tcgplayer\\.com/product/'+productId+'_(?:in_\\d+x\\d+|\\d+w)\\.(?:jpg|png|webp))$').test(value);
   }
+  // EN-DLR is published separately from the TCG Collector feed. Verified against
+  // https://tcgcsv.com/tcgplayer/3/24831/products (ME06: Delta Reign).
+  const deltaReignBox={
+    kind:'booster-box',label:SET_IMAGE_LABELS['booster-box'],productId:'712094',
+    name:'Delta Reign Booster Box',image:'https://tcgplayer-cdn.tcgplayer.com/product/712094_400w.jpg',
+    sourceUrl:'https://www.tcgplayer.com/product/712094/pokemon-me06-delta-reign-delta-reign-booster-box'
+  };
   function imageSources(set){
     const row=setImageManifest?.sets?.[set.code],sources=[];
     if(row?.code===set.code&&Array.isArray(row.sources))for(const source of row.sources){
@@ -31,25 +38,45 @@
       if(source.kind!=='logo'&&(!source.name||!new RegExp('^https://www\\.tcgplayer\\.com/product/'+source.productId+'(?:/[A-Za-z0-9%._~-]+)?$').test(source.sourceUrl||'')))continue;
       if(!sources.some(item=>item.image===source.image))sources.push({...source,label:source.kind==='theme-deck'&&source.scope==='shared-trainer-kit-package'&&source.memberCodes?.includes(set.code)?'트레이너 키트 · 공용 패키지':source.scope==='catalogue-package-image-only'&&source.memberCodes?.length>1&&source.memberCodes.includes(set.code)?'공용 패키지 · 구성 덱':SET_IMAGE_LABELS[source.kind]});
     }
+    if(!sources.length&&set.code==='EN-DLR'&&set.name==='Delta Reign')sources.push(deltaReignBox);
     if(row?.originalImageStatus!=='broken'&&trustedSetImage(set.image,'logo')&&!sources.some(item=>item.image===set.image))sources.push({image:set.image,kind:'logo',label:SET_IMAGE_LABELS.logo});
+    const example=set.cardExample;
+    if(example?.setCode===set.code&&example?.name&&/^\d+$/.test(example.sourceId)
+      &&trustedSetImage(example.sourceImage,'logo')&&example.sourceImage.startsWith('https://static.tcgcollector.com/')){
+      sources.push({kind:'card-example',label:'수록 카드 예시',image:example.sourceImage,name:example.name});
+    }
     return sources;
   }
   function setImage(set,detail=false){
     const source=imageSources(set)[0],description=source?`${set.name} · ${source.label}${source.name?' · '+source.name:''}`:`${set.name} · 이미지 미확인`;
-    return `<span class="enc-set-image ${detail?'ci-panel-thumb enc-set-image-detail':''}" data-enc-image-code="${esc(set.code)}"><img ${source?`src="${esc(source.image)}"`:'hidden'} alt="${esc(description)}" loading="lazy" decoding="async" data-enc-source-index="0" onerror="window.EnglishCatalog?.advanceSetImage(this)"><span class="enc-set-image-empty" ${source?'hidden':''}><strong>${esc(set.displayCode||set.code.replace(/^EN-/,''))}</strong><span>이미지 미확인</span></span><span class="enc-set-image-label" ${source?'':'hidden'}>${esc(source?.label||'')}</span></span>`;
+    return `<span class="enc-set-image ${detail?'ci-panel-thumb enc-set-image-detail':''}" data-enc-image-code="${esc(set.code)}"><img ${source?`src="${esc(source.image)}"`:'hidden'} alt="${esc(description)}" loading="lazy" decoding="async" data-enc-source-index="0" ${source?.kind==='card-example'?'data-example':''} onerror="window.EnglishCatalog?.advanceSetImage(this)"><span class="enc-set-image-empty" ${source?'hidden':''}><strong>${esc(set.displayCode||set.code.replace(/^EN-/,''))}</strong><span>이미지 미확인</span></span><span class="enc-set-image-label" ${source?'':'hidden'}>${esc(source?.label||'')}</span></span>`;
+  }
+  function searchSetImage(row){
+    const set=catalog?.sets.find(item=>item.code===row.setCode)||{code:row.setCode,name:row.name,image:row.thumbnailUrl};
+    return '<span class="gs-thumb gs-en-set">'+setImage(set)+'</span>';
   }
   function applySetImage(wrapper,set,index=0){
     const img=wrapper.querySelector('img'),empty=wrapper.querySelector('.enc-set-image-empty'),label=wrapper.querySelector('.enc-set-image-label');if(!img||!empty||!label)return;
     const source=imageSources(set)[index];img.dataset.encSourceIndex=String(index);img.hidden=!source;empty.hidden=!!source;label.hidden=!source;
+    img.toggleAttribute?.('data-example',source?.kind==='card-example');
     label.textContent=source?.label||'';img.alt=source?`${set.name} · ${source.label}${source.name?' · '+source.name:''}`:`${set.name} · 이미지 미확인`;
     if(source)img.src=source.image;else img.removeAttribute('src');
   }
   function advanceSetImage(img){
-    const wrapper=img?.closest?.('[data-enc-image-code]'),set=catalog?.sets.find(row=>row.code===wrapper?.dataset.encImageCode);if(!set)return;
+    const wrapper=img?.closest?.('[data-enc-image-code]'),set=coverSet(wrapper);if(!set)return;
     applySetImage(wrapper,set,Math.max(0,Number(img.dataset.encSourceIndex)||0)+1);
   }
+  function coverSet(wrapper){
+    const code=wrapper?.dataset.encImageCode;
+    return catalog?.sets.find(row=>row.code===code)||setImageManifest?.sets?.[code];
+  }
   function refreshSetImages(){
-    for(const wrapper of document.querySelectorAll?.('[data-enc-image-code]')||[]){const set=catalog?.sets.find(row=>row.code===wrapper.dataset.encImageCode);if(set)applySetImage(wrapper,set);}
+    for(const wrapper of document.querySelectorAll?.('[data-enc-image-code]')||[]){
+      const set=coverSet(wrapper);
+      if(!set)continue;
+      const current=wrapper.querySelector('img')?.getAttribute?.('src');
+      if(current!==imageSources(set)[0]?.image)applySetImage(wrapper,set);
+    }
   }
   async function json(path){const response=await fetch(path+'?v='+VERSION);if(!response.ok)throw Error('English catalog unavailable');return response.json();}
   function ensureImages(){
@@ -71,7 +98,7 @@
       const pending=Promise.all([json('/data/english-catalog.json'),json('/data/english-card-names-ko.json')]).then(([data,ko])=>{
         if(data.schemaVersion!==1||!Array.isArray(data.sets)||ko.schemaVersion!==1||!ko.names||typeof ko.names!=='object'||Array.isArray(ko.names))throw Error('Invalid English catalog');
         if(!data.sets.some(set=>set.code==='EN-DLR'))data.sets.unshift({"code":"EN-DLR","name":"Delta Reign","language":"en","brand":"pokemon","displayCode":"DLR","cardCount":141,"release":"2026.11.06"});
-        catalog=data;names=ko.names;return data;
+        catalog=data;names=ko.names;refreshSetImages();return data;
       }).catch(error=>{if(ready===pending)ready=null;throw error;});
       ready=pending;
     }
@@ -205,7 +232,7 @@
       const rarityCards=await window.CardRarityFilters?.enrich(data.cards,{brand:'pokemon-en',setCode:code})||data.cards;
       if(!current()||!document.getElementById('anyModal')?.classList.contains('open')||!document.getElementById('encPanelTitle'))return;
       const reset=!keep||active?.code!==code;
-      active={...data,cards:rarityCards};
+      active={...data,image:set.image||data.image,cardExample:set.cardExample,cards:rarityCards};
       if (savedView) return restoreGrid(savedView);
       if(reset){cardPage=1;cardQuery='';cardRarities=[];cardScroll=0;}
       setModal();
@@ -232,10 +259,11 @@
     }
     cardScroll=document.querySelector('#anyModal .enc-scroll')?.scrollTop??cardScroll;currentCard=c;
     const p=c.psa10,valid=validPrice(p),source=sourceURL(p),value=valid?money(p.sourcePriceCents):null;
+    const needsReview=valid&&p.status==='unverified';
     const sales=valid?(p.sales||[]).filter(s=>Number.isSafeInteger(s.priceCents)&&s.priceCents>0&&/^\d{4}-\d{2}-\d{2}$/.test(s.date||'')&&supportedSale(s.url)):[];
     const gradeNames=['PSA 10','PSA 9','미감정','BGS 10 BL','BGS 10 GL','BGS 9.5'];
     const rarityLabel=window.CardRarityFilters?.metadata(c)?.label||c.rarity||'—',rarityEvidence=window.CardRarityFilters?.evidenceHtml(c)||'';
-    panel(`${header(true)}<div class="ci-panel-scroll enc-detail-scroll"><article class="px-detail enc-detail"><section class="px-summary" aria-label="카드 기본 정보"><div class="px-art enc-detail-art">${art(c,true)}</div><div class="px-summary-main"><div class="px-summary-top"><span class="px-badge">포켓몬 · 영판</span></div><h1 class="px-title" id="encCardTitle">${esc(name(c))}</h1>${name(c)!==c.name?`<p class="px-original">${esc(c.name)}</p>`:''}<p class="px-pack">${esc(active.displayCode||active.code)} · ${esc(active.name)}</p><p class="px-pack">${esc(c.number)} · ${esc(rarityLabel)}</p></div><div class="px-actions"><button type="button" class="px-btn primary" data-enc-back>수록 카드 보기</button>${source?`<a class="px-btn" href="${esc(source)}" target="_blank" rel="noopener noreferrer">${icon('external')}PriceCharting</a>`:''}</div></section><div class="px-content"><section class="px-price-box" aria-label="등급별 현재 시세"><div class="px-price-head"><div><div class="px-current-label">PSA 10 기준 · 원화</div><div class="px-current">${value||'—'}</div></div><div class="px-source">${icon('info')}<span>${value?'PriceCharting · 추정 참고가':valid?'원문 가격 없음':'가격 미수집'}</span></div></div><div class="px-grades">${gradeNames.map((g,i)=>`<div class="px-grade" ${!i?'aria-current="true"':''}><span class="px-grade-label">${g}</span><span class="px-grade-price">${i?'미수집':value||'—'}</span></div>`).join('')}</div><p class="px-chart-note">${value?'현재 참고가격이며 실제 판매가 한 건을 뜻하지 않습니다.':'가격이 확인되면 표시됩니다. 미수집 가격은 0원으로 계산하지 않습니다.'}</p></section><section class="mr-embedded" id="encUSCardMarket" aria-label="미국 시장 참고가"></section><section><div class="px-section-head"><h2>가격 · 거래량 히스토리</h2></div><div class="px-chart">${historyHTML(sales)}</div><p class="px-chart-note">공개된 PSA10 판매 기록의 날짜별 평균 가격(원화) · 막대는 확인된 기록 수입니다. 전체 시장 거래량이나 전체 기간 자료가 아닙니다.</p></section><section><div class="px-section-head"><h2>판매 기록</h2><span class="px-chart-note">확인된 ${sales.length}건</span></div>${sales.length?`<table class="px-table enc-sales"><thead><tr><th scope="col">판매일</th><th scope="col">판매가 · 원화</th><th scope="col">출처</th></tr></thead><tbody>${sales.map(s=>`<tr><td>${esc(s.date)}</td><td>${money(s.priceCents)}</td><td><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(s.date)} ${money(s.priceCents)} 판매 원문">eBay ↗</a></td></tr>`).join('')}</tbody></table>`:'<p class="px-chart-note">수집된 판매 내역이 없습니다.</p>'}</section><section><div class="px-section-head"><h2>카드 정보</h2></div><table class="px-table px-info"><tbody><tr><td>언어</td><td>영문판</td></tr><tr><td>카드 번호</td><td>${esc(c.number)}</td></tr><tr><td>희귀도</td><td>${esc(rarityLabel)}</td></tr><tr><td>확장팩</td><td>${esc(active.name)}</td></tr><tr><td>발매일</td><td>${esc(active.release||'미정')}</td></tr><tr><td>가격 출처</td><td>${valid?'PriceCharting':'미수집'}</td></tr><tr><td>가격 확인일</td><td>${valid?esc(p.fetchedAt?.slice(0,10)||'—'):'—'}</td></tr></tbody></table>${rarityEvidence}</section></div></article></div>`,'encCardTitle');
+    panel(`${header(true)}<div class="ci-panel-scroll enc-detail-scroll"><article class="px-detail enc-detail"><section class="px-summary" aria-label="카드 기본 정보"><div class="px-art enc-detail-art">${art(c,true)}</div><div class="px-summary-main"><div class="px-summary-top"><span class="px-badge">포켓몬 · 영판</span></div><h1 class="px-title" id="encCardTitle">${esc(name(c))}</h1>${name(c)!==c.name?`<p class="px-original">${esc(c.name)}</p>`:''}<p class="px-pack">${esc(active.displayCode||active.code)} · ${esc(active.name)}</p><p class="px-pack">${esc(c.number)} · ${esc(rarityLabel)}</p></div><div class="px-actions"><button type="button" class="px-btn primary" data-enc-back>수록 카드 보기</button>${source?`<a class="px-btn" href="${esc(source)}" target="_blank" rel="noopener noreferrer">${icon('external')}PriceCharting</a>`:''}</div></section><div class="px-content"><section class="px-price-box" aria-label="등급별 현재 시세"><div class="px-price-head"><div><div class="px-current-label">PSA 10 기준 · 원화</div><div class="px-current">${value||'—'}</div></div><div class="px-source">${icon('info')}<span>${needsReview?'PriceCharting · PSA 10 검증 필요':value?'PriceCharting · 추정 참고가':valid?'원문 가격 없음':'가격 미수집'}</span></div></div><div class="px-grades">${gradeNames.map((g,i)=>`<div class="px-grade" ${!i?'aria-current="true"':''}><span class="px-grade-label">${g}</span><span class="px-grade-price">${i?'미수집':value||'—'}</span></div>`).join('')}</div><p class="px-chart-note">${needsReview?'이 참고가는 해당 영문판의 PSA 10 판매 기록으로 검증되지 않았습니다.':value?'현재 참고가격이며 실제 판매가 한 건을 뜻하지 않습니다.':'가격이 확인되면 표시됩니다. 미수집 가격은 0원으로 계산하지 않습니다.'}</p></section><section class="mr-embedded" id="encUSCardMarket" aria-label="미국 시장 참고가"></section><section><div class="px-section-head"><h2>가격 · 거래량 히스토리</h2></div><div class="px-chart">${historyHTML(sales)}</div><p class="px-chart-note">공개된 PSA10 판매 기록의 날짜별 평균 가격(원화) · 막대는 확인된 기록 수입니다. 전체 시장 거래량이나 전체 기간 자료가 아닙니다.</p></section><section><div class="px-section-head"><h2>판매 기록</h2><span class="px-chart-note">확인된 ${sales.length}건</span></div>${sales.length?`<table class="px-table enc-sales"><thead><tr><th scope="col">판매일</th><th scope="col">판매가 · 원화</th><th scope="col">출처</th></tr></thead><tbody>${sales.map(s=>`<tr><td>${esc(s.date)}</td><td>${money(s.priceCents)}</td><td><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(s.date)} ${money(s.priceCents)} 판매 원문">eBay ↗</a></td></tr>`).join('')}</tbody></table>`:'<p class="px-chart-note">수집된 판매 내역이 없습니다.</p>'}</section><section><div class="px-section-head"><h2>카드 정보</h2></div><table class="px-table px-info"><tbody><tr><td>언어</td><td>영문판</td></tr><tr><td>카드 번호</td><td>${esc(c.number)}</td></tr><tr><td>희귀도</td><td>${esc(rarityLabel)}</td></tr><tr><td>확장팩</td><td>${esc(active.name)}</td></tr><tr><td>발매일</td><td>${esc(active.release||'미정')}</td></tr><tr><td>가격 출처</td><td>${valid?'PriceCharting':'미수집'}</td></tr><tr><td>가격 확인일</td><td>${valid?esc(p.fetchedAt?.slice(0,10)||'—'):'—'}</td></tr></tbody></table>${rarityEvidence}</section></div></article></div>`,'encCardTitle');
     window.MarketReferences?.mountEnglishCard(document.getElementById('encUSCardMarket'),{setCode:active.code,sourceId:c.sourceId});
   }
   async function share(){
@@ -278,5 +306,5 @@
     if(!initialCurrent())return;language='en';CI_TAB='pokemon';renderCardInfo();open(initialCode,false,initialQuery.get('card'));
   }).catch(()=>{if(initialCurrent()){language='en';ensureLanguages();listError(document.getElementById('cardInfoList'),initialCode,initialQuery.get('card'));}});
   window.addEventListener?.('tcg:fx-updated',()=>{const modal=document.getElementById('anyModal');if(typeof CI_TAB!=='undefined'&&CI_TAB==='pokemon'&&language==='en'&&modal?.classList.contains('open')&&modal.querySelector('.enc-scroll,.enc-detail-scroll')){if(currentCard)detail(currentCard.sourceId);else setBody();}});
-  window.EnglishCatalog={art,quote,open,restoreHistory,name,dailySales,historyHTML,setImage,imageSources,trustedSetImage,advanceSetImage,ensureData,ensureImages,cancelPending(){request++;}};
+  window.EnglishCatalog={art,quote,open,restoreHistory,name,dailySales,historyHTML,setImage,searchSetImage,imageSources,trustedSetImage,advanceSetImage,ensureData,ensureImages,cancelPending(){request++;}};
 })();

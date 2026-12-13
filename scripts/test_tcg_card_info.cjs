@@ -234,9 +234,9 @@ test('a publisher-verified unchanged reprint retains the parent quote and reject
 
 test('unpublished products show official preview assets with paging and zoom without invented price identities',async()=>{
   const {files,manifest}=fixture(),game=manifest.games.find(g=>g.id==='weiss_schwarz'),box=game.boxes[0];
-  Object.assign(box,{setIds:[],cardCount:0,coverage:'official-not-published',officialReleaseDate:'2026-11-13',officialSourceUrl:'https://ws-tcg.com/products/bdy_bp/',previews:{images:Array.from({length:20},(_,i)=>({image:`https://ws-tcg.com/preview${i}.png`,url:'https://ws-tcg.com/products/bdy_bp/',alt:`공개 이미지 ${i}`,group:'선행 공개'})),cardNames:[]}});
+  Object.assign(box,{setIds:[],cardCount:0,coverage:'official-not-published',officialReleaseDate:'2099-11-13',officialSourceUrl:'https://ws-tcg.com/products/bdy_bp/',previews:{images:Array.from({length:20},(_,i)=>({image:`https://ws-tcg.com/preview${i}.png`,url:'https://ws-tcg.com/products/bdy_bp/',alt:`공개 이미지 ${i}`,group:'선행 공개'})),cardNames:[]}});
   const r=runtime(files);await r.api.open(game.id,box.id);
-  assert.match(r.get('anyModal').innerHTML,/2026-11-13 출시 예정/);
+  assert.match(r.get('anyModal').innerHTML,/2099-11-13 출시 예정/);
   assert.match(r.get('anyModal').innerHTML,/공식 공개 이미지 20개/);
   assert.doesNotMatch(r.get('anyModal').innerHTML,/등록 준비|확인 중|tci-price-host/);
   assert.match(r.get('anyModal').innerHTML,/data-tci-preview="17"/);
@@ -306,4 +306,76 @@ test('real manufacturer Nikke and Hololive names retain working Korean alias que
   const zlib=require('node:zlib'),A=require('../assets/tcg-search-aliases.js'),rows=[];
   for(const game of ['weiss_schwarz','union_arena']){const file=path.join(__dirname,'../data/official-card-contents/',game+(game==='weiss_schwarz'?'.json.gz':'.json')),raw=fs.readFileSync(file),d=JSON.parse(game==='weiss_schwarz'?zlib.gunzipSync(raw):raw);for(const p of d.products)for(const c of p.cards)rows.push({name:c.name,fullCardNumber:c.number});}
   for(const kind of ['nikke','hololive']){const source=rows.filter(c=>A.scope(c)===kind),present=A.entries[kind].filter(e=>source.some(c=>A.normalize(c.name).includes(A.normalize(e.native))));assert(present.length>=(kind==='nikke'?140:58));for(const e of present){const candidates=source.filter(c=>A.normalize(c.name).includes(A.normalize(e.native)));assert(candidates.some(c=>A.normalize(A.text(c)).includes(A.normalize(e.korean.split(' ')[0]))),e.native+' -> '+e.korean);}}
+});
+
+test('every resolved legacy ygo code still finds the box by either publisher or market code',async()=>{
+  const {files}=fixture(),manifest=JSON.parse(fs.readFileSync(path.join(__dirname,'../data/tcg-card-info.json')));
+  files.set('/data/tcg-card-info.json',manifest);
+  const game=manifest.games.find(item=>item.id==='yugioh'),boxes=game.boxes.filter(box=>/^ygo-\d+$/.test(box.code)&&box.officialCode);
+  assert.ok(boxes.length>=205);
+  const r=runtime(files);r.tab(game.id);await tick();
+  for(const box of boxes)for(const query of [box.officialCode,box.code]){
+    r.context.CI_QUERY=query;await r.api.render();
+    const html=r.get('cardInfoList').innerHTML;
+    const offset=html.indexOf('data-tci-set="'+box.id+'"');
+    assert.ok(offset>=0,query+' '+box.id);
+    assert.ok(html.slice(offset,html.indexOf('</button>',offset)).includes('>'+box.officialCode+'</span>'));
+  }
+});
+
+test('released boxes do not show a future release when older metadata still says pending',async()=>{
+  const {files,manifest}=fixture(),game=manifest.games.find(item=>item.id==='union_arena'),box=game.boxes[0];
+  Object.assign(box,{coverage:'official-not-published',officialReleaseDate:'2020-12-01'});
+  const r=runtime(files);await r.api.open(game.id,box.id);
+  assert.match(r.get('anyModal').innerHTML,/발매됨 · 공식 전체 목록 확인 중/);
+  assert.doesNotMatch(r.get('anyModal').innerHTML,/출시 예정/);
+});
+
+test('reprint references use the publisher main set and never request first-edition prices',async()=>{
+  const manifest=JSON.parse(fs.readFileSync(path.join(__dirname,'../data/tcg-card-info.json')));
+  const game=manifest.games.find(item=>item.id==='weiss_schwarz');
+  const expected={'BOX:963188':288,'BOX:963187':392,'BOX:953850':256,'BOX:958686':200};
+  for(const [id,count] of Object.entries(expected)){
+    const box=game.boxes.find(item=>item.id===id),set=game.sets.find(item=>item.id===box.referenceSetId);
+    assert.equal(set.inclusionScope,'product');assert.equal(box.referenceCardCount,count);assert.equal(box.releasedAt,undefined);
+    const files=new Map([['/data/tcg-card-info.json',manifest]]);
+    const load=file=>JSON.parse(fs.readFileSync(path.join(__dirname,'..',file.slice(1))));
+    const body=load(set.file);files.set(set.file,body);
+    for(const shard of body.shards||[])files.set(shard,load(shard));
+    const r=runtime(files);await r.api.open(game.id,box.id);await tick();
+    assert.match(r.get('anyModal').innerHTML,/초판 공식 수록 목록 참고/);
+    assert.match(r.get('tciCardCount').textContent,new RegExp(count+'개 초판 공식 참고 카드'));
+    r.api.detail(body.cards[0].id);await tick();
+    assert.match(r.get('anyModal').innerHTML,/재판 판본과 시세는 확인 중/);
+    assert.doesNotMatch(r.get('anyModal').innerHTML,/tciDetailPrice/);assert.equal(r.quoteTargets.length,0);
+  }
+});
+
+test('prioritizes the opening rows on each box and card page and defers later photos',async()=>{
+  const {files,manifest}=fixture();
+  const game=manifest.games.find(g=>g.id==='digimon');
+  const set=game.sets[0], group=files.get(set.file);
+  game.boxes=Array.from({length:30},(_,i)=>({...game.boxes[0],id:'BOX:digimon-'+i}));
+  group.cards=Array.from({length:24},(_,i)=>({...group.cards[0],id:String(i+1),snkrProduct:undefined}));
+  group.set.cardCount=set.cardCount=group.cards.length;
+  const r=runtime(files);
+  function verify(id,expected){
+    const images=r.get(id).innerHTML.match(/<img [^>]+>/g);
+    assert.equal(images.length,expected);
+    for(const image of images.slice(0,4))assert.match(image,/loading="eager" fetchpriority="high"/);
+    for(const image of images.slice(4)){
+      assert.match(image,/loading="lazy"/);
+      assert.doesNotMatch(image,/fetchpriority="high"/);
+    }
+  }
+  r.tab('digimon');
+  await tick();
+  verify('cardInfoList',24);
+  r.action('data-tci-set-page','2');
+  await tick();
+  verify('cardInfoList',6);
+  await r.api.open('digimon',set.id);
+  verify('tciCardGrid',18);
+  r.action('data-tci-page','2');
+  verify('tciCardGrid',6);
 });

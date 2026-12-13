@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Refresh a bounded watchlist of public Mercari listing references.
 
-Only original public HTML is fetched. Its displayed price is a listing reference,
+Original public HTML supplies listing prices. Approved listings can also use their rendered product details. Its displayed price is a listing reference,
 never an exact-card valuation or proof of a completed transaction. Missing status,
 language, edition and grade stay unknown. No login, Joocasa, browser emulation,
 paid service, or automatic search-discovery API is used.
@@ -381,7 +381,7 @@ def load_watchlist(path: Path, max_items: int) -> list[dict[str, Any]]:
 
 def refresh(items: list[dict[str, Any]], previous: dict[str, Any], observed_at: str,
             fetcher: Callable[[str, float], str] = fetch_public_html, timeout: float = 20,
-            *, reviews=None, digest=photo_digest) -> dict[str, Any]:
+            *, reviews=None, digest=photo_digest, render=None) -> dict[str, Any]:
     old = {row.get("itemId"): row for row in previous.get("references", []) if isinstance(row, dict)}
 
     def collect(item):
@@ -400,6 +400,8 @@ def refresh(items: list[dict[str, Any]], previous: dict[str, Any], observed_at: 
             row.update({"lastAttemptAt": observed_at, "fetchStatus": "error", "stale": True,
                         "verification": "unverified", "valuationEligible": False,
                         "lastError": type(error).__name__ + ": " + str(error)[:180]})
+            if isinstance(error, HTTPError):
+                row["httpStatus"] = error.code
             row["lastKnownSaleStatus"] = row.get("saleStatus", "unknown")
             row["saleStatus"] = "unknown"
             row["statusEvidence"] = None
@@ -409,13 +411,14 @@ def refresh(items: list[dict[str, Any]], previous: dict[str, Any], observed_at: 
 
     with ThreadPoolExecutor(max_workers=min(3, len(items))) as pool:
         rows = list(pool.map(collect, items))
+    render_outcomes = render(rows, timeout) if render else {}
     succeeded = sum(row["fetchStatus"] == "ok" for row in rows)
     verified = [row for row in rows if verified_listing(row)]
     return {
         "schemaVersion": 1, "source": "mercari", "updatedAt": observed_at,
         "coverage": {"mode": "watchlist", "discovery": "manual_urls", "trackedCount": len(items),
                      "fetchedCount": succeeded, "errorCount": len(rows) - succeeded, "verifiedQuoteCount": len(verified),
-                     "searchUrlTemplate": SOURCE_SEARCH_URL,
+                     "renderedReview": render_outcomes, "searchUrlTemplate": SOURCE_SEARCH_URL,
                      "notes": ["Known public listing URLs are refreshed; new listings are not automatically discovered.",
                                "Prices are listing references. Unknown sale status is preserved; sold dates are not inferred.",
                                "Reference candidates are excluded from portfolio valuations and market-price averages."]},
@@ -429,6 +432,8 @@ def main(argv=None) -> int:
     parser.add_argument("--output", type=Path, default=REPO_ROOT / "data/mercari-references.json")
     parser.add_argument("--max-items", type=int, default=20)
     parser.add_argument("--timeout", type=float, default=20)
+    parser.add_argument("--check-reviewed-dom", action="store_true",
+                        help="Read all selected reviewed item pages and fail unless each rendered listing was confirmed")
     args = parser.parse_args(argv)
     if not 1 <= args.max_items <= 100 or not 1 <= args.timeout <= 60:
         parser.error("max-items must be 1..100 and timeout 1..60 seconds")
@@ -437,13 +442,21 @@ def main(argv=None) -> int:
         previous = json.loads(args.output.read_text(encoding="utf-8")) if args.output.exists() else {}
         if not isinstance(previous, dict):
             raise ValueError("Previous output must be a JSON object")
-        result = refresh(items, previous, utc_now(), timeout=args.timeout, reviews=approved_reviews(REPO_ROOT))
+        if __package__:
+            from .mercari_rendered import observe_reviewed
+        else:
+            from mercari_rendered import observe_reviewed
+        result = refresh(items, previous, utc_now(), timeout=args.timeout, reviews=approved_reviews(REPO_ROOT),
+                         render=lambda rows, timeout: observe_reviewed(rows, timeout, utc_now, check_all=args.check_reviewed_dom))
         args.output.parent.mkdir(parents=True, exist_ok=True)
         temporary = args.output.with_name(args.output.name + ".tmp")
         temporary.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         temporary.replace(args.output)
         print(json.dumps({"source": "mercari", **{key: result["coverage"][key] for key in
-            ("trackedCount", "fetchedCount", "errorCount", "verifiedQuoteCount")}}, ensure_ascii=False))
+            ("trackedCount", "fetchedCount", "errorCount", "verifiedQuoteCount", "renderedReview")}}, ensure_ascii=False))
+        if args.check_reviewed_dom:
+            outcomes = result["coverage"]["renderedReview"]
+            return 0 if len(outcomes) == len(items) and all(value == "confirmed" for value in outcomes.values()) else 1
         return 0 if result["coverage"]["fetchedCount"] else 1
     except (OSError, ValueError, TypeError) as error:
         print("Mercari reference refresh failed: " + str(error), file=sys.stderr)

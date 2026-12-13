@@ -39,6 +39,7 @@ class CharacterClassifierTests(unittest.TestCase):
     def test_japanese_mega_name_uses_the_verified_taxonomy(self):
         self.assertEqual(classify('メガスピアーex'), (['pokemon:species:15'], 'mega'))
     def test_artist_review_and_saved_printing_keys(self):
+        import hashlib
         import shutil
         import tempfile
         from apply_collection_artist_credits import apply
@@ -46,6 +47,10 @@ class CharacterClassifierTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             target = pathlib.Path(tmp) / 'collections'
             shutil.copytree(source, target)
+            review = builder.load(target / 'sources/artist-credits-20261213.json')
+            for entry in review['cards']:
+                if 'sha256' in entry:
+                    self.assertEqual(hashlib.sha256((ROOT / entry['image'][1:]).read_bytes()).hexdigest(), entry['sha256'])
             before = builder.load(target / 'catalog.json')
             apply(target)
             stats = apply(target, verify_only=True)

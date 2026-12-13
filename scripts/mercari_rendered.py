@@ -34,6 +34,8 @@ def apply_rendered(row, observation):
     else:
         return "sale_status_unconfirmed"
     identity = row["identity"]
+    if observation.get("nativeOfferState") not in (None, state):
+        return "conflicting_observations"
     if (row.get("saleStatus") not in ("unknown", state) or identity.get("quantity") not in (None, 1)
             or identity.get("bundle") is True):
         return "conflicting_observations"
@@ -42,6 +44,38 @@ def apply_rendered(row, observation):
                sourceCaptureKind="public_html_and_rendered_item", renderedAt=observation["observedAt"])
     row["issues"] = [issue for issue in row.get("issues", []) if issue not in ("quantity_unknown", "sale_status_unknown")]
     return "confirmed"
+
+
+def native_offers(documents, row):
+    """Public Product JSON-LD gives the original offer currency even on converted storefronts."""
+    urls = {row["sourceUrl"], row["sourceUrl"].replace("/item/", "/en/item/")}
+    found = set()
+    for text in documents:
+        try:
+            doc = json.loads(text)
+        except (ValueError, RecursionError):
+            continue
+        nodes = doc if isinstance(doc, list) else [doc]
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            graph = node.get("@graph")
+            for product in [node] + (graph if isinstance(graph, list) else []):
+                if (not isinstance(product, dict) or product.get("@type") != "Product"
+                        or product.get("productID") != row["itemId"] or normalize(product.get("name")) != normalize(row["title"])):
+                    continue
+                pictures = product.get("image")
+                if row["imageUrl"] not in (pictures if isinstance(pictures, list) else [pictures]):
+                    continue
+                offers = product.get("offers")
+                for offer in (offers if isinstance(offers, list) else [offers]):
+                    if (not isinstance(offer, dict) or offer.get("@type") != "Offer" or offer.get("url") not in urls
+                            or offer.get("priceCurrency") != "JPY" or not re.fullmatch(r"[1-9][0-9]*", str(offer.get("price")))):
+                        continue
+                    availability = re.fullmatch(r"https?://schema\.org/(InStock|SoldOut)", str(offer.get("availability")))
+                    if availability:
+                        found.add((int(offer["price"]), "active" if availability[1] == "InStock" else "sold"))
+    return found
 
 
 def read_item(page, row, timeout_ms, timestamp):
@@ -59,8 +93,25 @@ def read_item(page, row, timeout_ms, timestamp):
     features.first.wait_for(state="visible", timeout=timeout_ms)
     checkout.first.wait_for(state="visible", timeout=timeout_ms)
     native = details.locator("[data-testid=price]:visible")
-    if native.count() == 1:
-        price = native.inner_text()
+    offers = native_offers(page.locator('script[type="application/ld+json"]').all_text_contents(), row)
+    if len(offers) > 1:
+        return "native_offer_conflict"
+    offer = next(iter(offers), None)
+    if offer and offer[0] != row["price"]["amount"]:
+        return "price_changed"
+    primary_yen = set()
+    for text in native.all_inner_texts():
+        normalized = normalize(text)
+        if "¥" not in normalized:
+            continue
+        amount = re.fullmatch(r"¥\s*([0-9]+(?:,[0-9]{3})*)", normalized)
+        if not amount or int(amount[1].replace(",", "")) != row["price"]["amount"]:
+            return "price_changed"
+        primary_yen.add(int(amount[1].replace(",", "")))
+    if primary_yen:
+        price = f"¥{row['price']['amount']}"
+    elif offer:
+        price = f"¥{offer[0]}"
     else:
         # The international page displays USD plus a separate native JPY amount and an FX timestamp.
         parts = details.locator("[data-testid=converted-currency-section]:visible > span").all_inner_texts()
@@ -72,7 +123,7 @@ def read_item(page, row, timeout_ms, timestamp):
         "url": page.url, "canonical": page.locator("meta[property='og:url']").get_attribute("content"),
         "image": page.locator("meta[property='og:image']").get_attribute("content"),
         "title": details.locator("h1[data-testid=name]:visible").inner_text(),
-        "price": price,
+        "price": price, "nativeOfferState": offer[1] if offer else None,
         "features": features.all_inner_texts(),
         "checkout": checkout.evaluate_all("(buttons) => buttons.map(b => ({text: b.innerText, disabled: b.disabled}))"),
         "observedAt": timestamp(),

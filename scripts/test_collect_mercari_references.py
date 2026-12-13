@@ -197,6 +197,18 @@ class RenderedListingEvidenceTests(unittest.TestCase):
             self.assertEqual(row["saleStatus"], status)
             self.assertEqual(row["price"], {"amount": 399, "currency": "JPY"})
 
+    def test_rendered_native_offer_requires_the_exact_photo_item_and_jpy_offer(self):
+        from mercari_rendered import native_offers, apply_rendered
+        offer = {"@type": "Offer", "url": URL.replace("/item/", "/en/item/"), "price": 399, "priceCurrency": "JPY",
+                 "availability": "https://schema.org/InStock"}
+        product = {"@type": "Product", "productID": ITEM["itemId"], "image": [self.row["imageUrl"]],
+                   "name": self.row["title"], "offers": offer}
+        self.assertEqual(native_offers([json.dumps(product)], self.row), {(399, "active")})
+        for changes in ({"productID": "other"}, {"name": "other"}, {"image": ["other"]},
+                        {"offers": {**offer, "priceCurrency": "USD"}}, {"offers": {**offer, "url": URL+"/other"}}):
+            self.assertFalse(native_offers([json.dumps({**product, **changes})], self.row))
+        self.assertEqual(apply_rendered(self.row, {**self.observation, "nativeOfferState": "sold"}), "conflicting_observations")
+
     def test_changed_foreign_or_ambiguous_details_cannot_confirm_offer(self):
         from mercari_rendered import apply_rendered
         for delta in ({"price": "¥400"}, {"price": "$399"}, {"image": "different-photo"}, {"url": URL + "/other"},

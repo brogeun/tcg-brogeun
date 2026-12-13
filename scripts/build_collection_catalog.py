@@ -327,8 +327,8 @@ def pack_join_evidence(evidence):
         'format': 'packed-join-v1', 'fields': fields, 'artistGroups': artist_groups, 'checkIds': check_ids, 'rows': rows}
 
 
-def finish_allowlists(args):
-    """Resume only generated key files after a disk interruption, without rewriting card shards."""
+def finish_allowlists(args, *, resumed=True):
+    """Validate packed shards and regenerate membership allowlists and the manifest."""
     out = args.output.resolve()
     catalog = load(out / 'catalog.json')
     cards, shard_hashes, counts = {}, {}, {}
@@ -379,8 +379,10 @@ def finish_allowlists(args):
                   'roundtrips': counts, 'canonicalCardHashByShard': shard_hashes,
                   'allArtistMembershipKeysValid': artist_ok, 'allCharacterMembershipKeysValid': character_ok,
                   'allFeaturedArtistsHaveVerifiedCover': featured_ok, 'allRegistryIdsValid': True,
-                  'resumedAfterDiskInterruption': True,
+                  'resumedAfterDiskInterruption': resumed,
                   'outputBytes': sum(path.stat().st_size for path in out.rglob('*.json'))}
+    if not resumed and (out / 'build-validation.json').is_file():
+        validation = {**load(out / 'build-validation.json'), **validation}
     dump(out / 'build-validation.json', validation)
     write_manifest(out, catalog, cards)
     print(json.dumps(validation, ensure_ascii=True))

@@ -26,7 +26,7 @@
   }
   async function ensureData(){
     if(data)return data;
-    if(!ready)ready=fetch('/data/card-catalog-repairs.json?v=20261108-source-images1',{signal:AbortSignal.timeout(12000)}).then(r=>{
+    if(!ready)ready=fetch('/data/card-catalog-repairs.json?v=20261213-vintage-photos1',{signal:AbortSignal.timeout(12000)}).then(r=>{
       if(!r.ok)throw Error('Card catalogue repairs HTTP '+r.status);
       return r.json();
     }).then(next=>{configure(next);return data;}).catch(error=>{
@@ -38,6 +38,15 @@
     const source=String(card.sourceUrl||card.url||'');
     const repair=data?.pokemonImages.find(row=>row.number===card.number&&upper(row.setCode)===upper(code||card.setCode||card.boxCode)&&
       (row.catalogueId===card.id||row.sourceUrl===source));
+    // A default front is also part of the market binding key. Keep that key
+    // intact while supplying the exact reviewed printing to grid and search.
+    if(!repair && !card.localImage && (!card.language || card.language==='ja') &&
+        (!card.brand || card.brand==='pokemon') && String(card.image).includes('/default-card-image-')){
+      const photo=data?.pokemonPlaceholderPhotos?.find(row=>row.previousImage===card.image &&
+        row.setCode===String(code || card.setCode || card.boxCode) && row.number===card.number &&
+        row.sourceUrl===source && row.name===card.name && (!card.id || row.catalogueId===card.id));
+      if(photo)return {...card,localImage:photo.localImage,imageSourceUrl:photo.sourceImage};
+    }
     if(!repair)return card;
     return {...card,image:repair.image,...('thumbnailUrl' in card?{thumbnailUrl:repair.image}:{})};
   }
@@ -108,11 +117,14 @@
         const value=await response.json(),stamp=Date.parse(value.fetchedAt||'');
         if(value.ok!==true||String(value.id)!==id||!Number.isFinite(stamp)||stamp>now+300000||now-stamp>4200000)throw Error('Unverified live quote');
         const raw=value.grades?.raw;
-        if(raw&&raw.active_count!==0&&raw.currency==='JPY'&&Number.isFinite(raw.lowest_ask)&&raw.lowest_ask>0){
+        const absent=Array.isArray(value.noListingGrades)&&value.noListingGrades.includes('raw');
+        if(raw&&!absent&&raw.availability!=='no-listing'&&
+            (raw.active_count==null||Number.isSafeInteger(raw.active_count)&&raw.active_count>0)&&
+            ['JPY','USD','KRW'].includes(raw.currency)&&Number.isFinite(raw.lowest_ask)&&raw.lowest_ask>0){
           entry.until=Math.max(now+1000,Math.min(now+1800000,stamp+3600000));
-          return {amount:raw.lowest_ask,currency:'JPY',count:Number.isInteger(raw.active_count)&&raw.active_count>0?raw.active_count:null,observedAt:value.fetchedAt};
+          return {amount:raw.lowest_ask,currency:raw.currency,count:Number.isInteger(raw.active_count)&&raw.active_count>0?raw.active_count:null,observedAt:value.fetchedAt};
         }
-        if(!raw&&Array.isArray(value.noListingGrades)&&value.noListingGrades.includes('raw')){
+        if(!raw&&absent){
           entry.until=now+300000;return {amount:null,currency:'JPY',count:0,observedAt:value.fetchedAt};
         }
       }catch{/* Retain the recorded quote when the exact Japanese source is unavailable. */}
@@ -126,14 +138,13 @@
     const reviewed=reviewedProduct(product?.id);
     if(!reviewed||product.brand&&product.brand!=='onepiece'||product.language&&product.language!=='ja')return product;
     const price=await liveQuote(product.id);
-    // A catalogue USD ask and an A-grade JPY ask describe different observations.
-    // Never retain the former when the exact Japanese quote is unavailable.
+    // An ungraded catalogue ask cannot substitute for the verified raw offer.
     return {...product,...reviewed,kind:'card',_productKind:'card',_brand:'onepiece',image:reviewed.thumbnailUrl,
       reviewedDon:reviewed.cardType==='DON',reviewedPrice:true,quoteUnavailable:!price,minPrice:price?.amount??null,lastPrice:price?.amount??null,lowestAsk:price?.amount??null,
-      currency:'JPY',listingCount:price?.amount?price.count||1:0,catalogAsk:null,
+      currency:price?.currency||'JPY',listingCount:price?.amount?price.count||1:0,catalogAsk:null,
       priceCheckedAt:price?.observedAt||null,gradeCheckedAt:price?.observedAt||null,
       priceStatus:!price?'error':price.amount===null?'no-listings':'available',
-      grades:price?.amount?{raw:{lowest_ask:price.amount,currency:'JPY',active_count:price.count||1}}:{}};
+      grades:price?.amount?{raw:{lowest_ask:price.amount,currency:price.currency,active_count:price.count||1}}:{}};
   }
   function catalogueRows(){return (data?.onepieceReprints||[]).map(card=>({...card,
     id:card.productId||card.id,brand:'onepiece',kind:'card',language:'ja',_catalogue:true,catalogueId:card.id,
@@ -177,8 +188,10 @@
         if(!quote||!current())continue;
         const main=host.querySelector('[data-card-price-main]'),origin=host.querySelector('[data-card-price-origin]');
         const stock=host.querySelector('[data-card-price-stock]'),note=host.querySelector('[data-card-price-note]');
-        if(main)main.textContent=quote.amount===null?'매물 없음':formatKrw?formatKrw(quote.amount,quote.currency):'¥'+quote.amount.toLocaleString('ja-JP');
-        if(origin)origin.textContent=quote.amount===null?'':formatOrig?formatOrig(quote.amount,quote.currency):'¥'+quote.amount.toLocaleString('ja-JP');
+        const original=quote.amount===null?'':formatOrig?formatOrig(quote.amount,quote.currency):
+          new Intl.NumberFormat('en-US',{style:'currency',currency:quote.currency}).format(quote.amount);
+        if(main)main.textContent=quote.amount===null?'매물 없음':formatKrw?formatKrw(quote.amount,quote.currency):original;
+        if(origin)origin.textContent=original;
         if(stock)stock.textContent=quote.count===0?'':quote.count?quote.count+' 매물':'판매 중';
         if(note)note.textContent=quote.amount===null?'A급 매물 없음':'A급 매물 최저가';
       }

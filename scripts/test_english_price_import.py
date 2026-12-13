@@ -34,6 +34,21 @@ class Prices(unittest.TestCase):
         self.assertEqual(next(s for s in p['sales'] if s['url'].endswith('198622644373'))['priceCents'],50000)
         self.assertEqual(p['salesCoverage'],'public-recent-sample')
 
+    def test_unverified_quote_survives_price_refresh_until_a_matching_sale_arrives(self):
+        snapshot = copy.deepcopy(self.sales)
+        sale = dict(snapshot['sales'][0])
+        sale['title'] += ' PSA 10 Candidate'
+        snapshot.update(sales=[sale], sourceSalesCount=1)
+        rejected, _ = merge(self.data, snapshot)
+        get_quote = lambda data: next(c['psa10'] for c in data['cards'] if c['number'] == '116/086')
+        self.assertEqual(get_quote(rejected)['status'], 'unverified')
+        set_snapshot = {**self.snapshot, 'observedAt': snapshot['observedAt']}
+        refreshed, _ = merge(rejected, set_snapshot)
+        self.assertEqual(get_quote(refreshed)['status'], 'unverified')
+        verified, _ = merge(refreshed, self.sales)
+        self.assertTrue(get_quote(verified)['sales'])
+        self.assertNotEqual(get_quote(verified)['status'], 'unverified')
+
     def test_stale_file_cannot_overwrite_newer(self):
         data,_=merge(self.data,self.sales)
         older=copy.deepcopy(self.snapshot); older['rows'][0]['price']='$1.00'

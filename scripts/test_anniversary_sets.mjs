@@ -24,7 +24,8 @@ for(const [code,count,boxId,numbered,pending] of [['M6a',176,'881421',165,8],['M
   assert.ok(set.image.startsWith('https://cdn.snkrdunk.com/'));
   ctx.requestedSet=code;
   vm.runInContext('CI_QUERY=requestedSet;renderCardInfo();',ctx);
-  const photo=set.imageVersion?`${set.image}?v=${set.imageVersion}`:set.image;
+  assert.equal(ctx.window.JapaneseSetArtwork.originalImage(set),set.image);
+  const photo='/images/japanese-products/'+code+'.webp';
   assert.ok(list.innerHTML.includes(`src="${photo}"`),code+' must display its reviewed box photo');
   assert.equal(info.resolve({id:boxId},'pokemon',true,ctx.catalog).sets[0].code,code);
   const original=data.cards.filter(c=>!c.marketSupplement);

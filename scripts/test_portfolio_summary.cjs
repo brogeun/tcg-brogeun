@@ -130,7 +130,7 @@ test('deploy builder uses the actual current product loader and keeps foreign, f
   try{
     fs.mkdirSync(path.join(folder,'assets'));fs.mkdirSync(path.join(folder,'data/history'),{recursive:true});
     fs.copyFileSync(path.join(root,'index.html'),path.join(folder,'index.html'));
-    for(const name of ['japanese-card-names','card-catalog-repairs','japanese-catalog','onepiece-official-catalog','anniversary-market','promo-search'])fs.copyFileSync(path.join(root,'assets',name+'.js'),path.join(folder,'assets',name+'.js'));
+    for(const name of ['japanese-card-names','card-catalog-repairs','japanese-set-artwork','japanese-catalog','onepiece-official-catalog','anniversary-market','promo-search'])fs.copyFileSync(path.join(root,'assets',name+'.js'),path.join(folder,'assets',name+'.js'));
     const write=(name,data)=>fs.writeFileSync(path.join(folder,'data',name+'.json'),JSON.stringify(data));
     write('cards-meta',{cards:[{id:'101',name:'Pikachu',kind:'card',brand:'pokemon',language:'ja'},{id:'103',name:'Pikachu EN',kind:'card',brand:'pokemon',language:'en'}]});
     write('cards-prices',{prices:{101:[99,'USD',1],103:[10,'USD',2]}});

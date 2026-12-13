@@ -138,3 +138,45 @@ test('an English set download can retry the same card while its error dialog sta
   assert.match(h.modal.innerHTML,/id="encCardTitle"/);assert.match(h.modal.innerHTML,/영문 카드/);
   assert.equal(h.calls.filter(url=>url.startsWith('/data/english-sets/')).length,2);
 });
+
+test('English box search routes open exact Delta Reign art and disclose unverified Pitch Black prices',async()=>{
+  // The startup job checks out the English catalogue without the individual
+  // DLR/PBL shards. Use its existing DOM fixture there and real rows elsewhere.
+  const load=rel=>{
+    const file=path.join(root,rel);
+    if(fs.existsSync(file))return JSON.parse(fs.readFileSync(file,'utf8'));
+    if(rel==='data/english-sets/EN-PBL.json'){
+      const pitch=load('data/english-catalog.json').sets.find(entry=>entry.code==='EN-PBL');
+      const cards=Array.from({length:pitch.cardCount},(_,i)=>({...card,sourceId:String(i),number:i+'/084'}));
+      for(const i of [45,87,94,95])cards[i].psa10={source:'PriceCharting',language:'en',grade:'PSA 10',currency:'USD',
+        status:'unverified',sourcePriceCents:100,sourceUrl:'https://www.pricecharting.com/game/pokemon-pitch-black/test-'+i};
+      return {...pitch,cards};
+    }
+    if(rel==='data/english-sets/EN-DLR.json'){
+      const cards=Array.from({length:141},(_,i)=>{
+        const n=String(i+1).padStart(3,'0');
+        return {sourceId:'me06-'+n,officialNumber:n,number:n+'/103',name:'English Card'};
+      });
+      return {code:'EN-DLR',language:'en',name:'Delta Reign',cards};
+    }
+    throw Error('Missing required catalogue data: '+rel);
+  };
+  const h=fixture(),api=h.ctx.EnglishCatalog;
+  h.ctx.fetch=async url=>({ok:true,json:async()=>load(url.split('?')[0].replace(/^\//,''))});
+  h.ctx.TCGFX={getState:()=>({available:true}),convert:n=>n*1000};
+  const pitch=load('data/english-sets/EN-PBL.json');
+  const unverified=pitch.cards.filter(c=>c.psa10?.status==='unverified');
+  assert.equal(unverified.length,4);
+  for(const card of unverified){
+    await api.open(pitch.code,false,card.sourceId);
+    assert.match(api.quote(card),/확인 필요/);
+    assert.match(h.modal.innerHTML,/PriceCharting · PSA 10 검증 필요/);
+    assert.match(h.modal.innerHTML,/해당 영문판의 PSA 10 판매 기록으로 검증되지 않았습니다/);
+    assert(h.modal.innerHTML.includes(card.number));
+  }
+  await api.open('EN-DLR',false,'me06-001');
+  assert.match(h.modal.innerHTML,/id="encCardTitle"/);
+  assert.match(h.modal.innerHTML,/Delta Reign/);
+  assert.match(h.modal.innerHTML,/assets\.tcgdex\.net\/en\/me\/me06\/001\/high\.webp/);
+  assert.match(h.modal.innerHTML,/001\/103/);
+});

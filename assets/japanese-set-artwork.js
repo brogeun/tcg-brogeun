@@ -112,7 +112,18 @@
     "sourceUrl": "https://snkrdunk.com/apparels/86000"
   }
 });
-  function image(set, fallback = '') {
+  // Keep provenance and explicit overrides separate from the URL used to
+  // display an exact, byte-for-byte copy of the reviewed cover.
+  const marketCovers = Object.freeze({
+    EB05: 'https://cdn.snkrdunk.com/upload_bg_removed/946f3236-1a32-4c20-bdaa-7a9484dde258.webp?size=l',
+    ST37: 'https://cdn.snkrdunk.com/upload_bg_removed/980ec6a9-35ba-42fd-86ed-976db9ed8f3a.webp?size=m',
+    ST38: 'https://cdn.snkrdunk.com/upload_bg_removed/2336e865-1bcc-4bc1-8dcd-02edc9871d1b.webp?size=m',
+
+    FURBOX: 'https://cdn.snkrdunk.com/upload_bg_removed/48938562-0474-4a00-be30-65bd635ead8b.webp?size=l',
+    M6a: 'https://cdn.snkrdunk.com/upload_bg_removed/7a7d351b-02f9-44d5-b08e-c4bce2e0a6a9.webp',
+    MF: 'https://cdn.snkrdunk.com/upload_bg_removed/f08973d8-723a-400b-8371-800d5913779f.webp',
+  });
+  function originalImage(set, fallback = '') {
     if (!set || typeof set !== 'object') return fallback;
     const explicit = String(set.image || '').trim();
     // Only the exact known nonexistent generated path may be superseded.
@@ -121,9 +132,18 @@
     if (explicit && explicit.replace(/^\/?/, '/') !== generated) return explicit;
     return local[set.code] || recovered[set.code]?.image || legacy[set.code] || packs[set.code]?.image || explicit || fallback;
   }
-  function kind(set) {
-    if (recovered[set?.code] && image(set) === recovered[set.code].image) return recovered[set.code].kind;
-    return packs[set?.code] && image(set) === packs[set.code].image ? 'pack' : '';
+  function image(set, fallback = '') {
+    const source = originalImage(set, fallback);
+    const code = set?.code;
+    if (!code || !source || !source.startsWith('https://')) return source;
+    const reviewed = marketCovers[code] || packs[code]?.image || recovered[code]?.image;
+    if (source !== reviewed) return source;
+    const ext = source.match(/\.(jpg|webp|png)(?:\?.*)?$/)?.[1];
+    return ext ? '/images/japanese-products/' + code + '.' + ext : source;
   }
-  return {image, kind, local, legacy, packs, recovered};
+  function kind(set) {
+    if (recovered[set?.code] && originalImage(set) === recovered[set.code].image) return recovered[set.code].kind;
+    return packs[set?.code] && originalImage(set) === packs[set.code].image ? 'pack' : '';
+  }
+  return {image, originalImage, kind, local, legacy, packs, recovered};
 });

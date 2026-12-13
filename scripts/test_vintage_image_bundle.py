@@ -41,6 +41,48 @@ class VintageImageBundleTests(unittest.TestCase):
             self.assertEqual((self.root / local[1:]).read_bytes(), body)
             self.assertEqual((self.root / '_deploy' / local[1:]).read_bytes(), body)
 
+    def test_ordinary_publication_serves_images_without_a_worker_and_preserves_other_routes(self):
+        route_path = self.root / '_deploy/_routes.json'
+        original_routes = {'version': 1, 'include': ['/api/*', '/images/pokemon-vintage/*',
+                           '/images/pokemon-contained/*', '/data/history/*'], 'exclude': ['/some/page']}
+        route_path.write_text(json.dumps(original_routes))
+        history = self.data / 'history'
+        history.mkdir()
+        for identifier in range(1, 20):
+            (history / f'{identifier}.json').write_text('{}')
+        # Histories will be represented by one pack and a manifest.
+        with patch.object(target, 'MAX_ASSET_FILES', 7):
+            report = target.publish_pokemon_artwork(self.data)
+        self.assertTrue(report['staticArtwork'])
+        self.assertEqual(report['publicVintageImagePacks']['artworkFiles'], 3)
+        self.assertFalse((self.data / 'pokemon-vintage-packs-v2').exists())
+        self.assert_source_retained()
+        self.assertEqual(json.loads(route_path.read_text()), {
+            'version': 1, 'include': ['/api/*', '/data/history/*'], 'exclude': ['/some/page']})
+
+    def test_over_budget_publication_keeps_packs_and_the_original_routes(self):
+        route_path = self.root / '_deploy/_routes.json'
+        payload = '{"version":1,"include":["/images/pokemon-vintage/*"],"exclude":[]}'
+        route_path.write_text(payload)
+        with patch.object(target, 'MAX_ASSET_FILES', 4):
+            report = target.publish_pokemon_artwork(self.data)
+            self.assertEqual(target.check_limits(self.root / '_deploy')['filesIncludingFunctions'], 4)
+        self.assertFalse(report['staticArtwork'])
+        self.assertEqual(report['publicVintageImagePacks']['packFiles'], 2)
+        self.assertEqual(route_path.read_text(), payload)
+        self.assertFalse((self.root / '_deploy/images/pokemon-vintage').exists())
+
+    def test_static_publication_checks_hash_before_changing_routes(self):
+        route_path = self.root / '_deploy/_routes.json'
+        payload = '{"version":1,"include":["/images/pokemon-vintage/*"],"exclude":[]}'
+        route_path.write_text(payload)
+        self.rows[0]['sha256'] = 'a' * 64
+        self.save_review()
+        with self.assertRaisesRegex(ValueError, 'bytes differ'):
+            target.publish_pokemon_artwork(self.data)
+        self.assertEqual(route_path.read_text(), payload)
+        self.assert_source_retained()
+
     def test_every_image_round_trips_exactly_and_only_generated_sources_are_removed(self):
         report = target.pack_vintage_images(self.data)
         self.assertEqual(report['artworkFiles'], 3)
@@ -157,6 +199,15 @@ class ReviewedContentsImageBundleTests(unittest.TestCase):
         for local, body in self.bodies.items():
             for base in (self.root, self.root / '_deploy'):
                 self.assertEqual((base / local[1:]).read_bytes(),body)
+    def test_reviewed_contents_can_serve_the_original_photos_directly(self):
+        route_path = self.root / '_deploy/_routes.json'
+        route_path.write_text('{"version":1,"include":["/images/pokemon-contained/*","/api/*"],"exclude":[]}')
+        report = target.publish_pokemon_artwork(self.data)
+        self.assertTrue(report['staticArtwork'])
+        self.assertEqual(report['publicReviewedPokemonImagePacks']['artworkFiles'], len(self.bodies))
+        self.assertEqual(json.loads(route_path.read_text())['include'], ['/api/*'])
+        self.assert_retained()
+
     def test_exact_original_bytes_and_urls_survive_in_one_bounded_pack(self):
         report = target.pack_reviewed_pokemon_images(self.data)
         self.assertEqual(report['artworkFiles'],3)

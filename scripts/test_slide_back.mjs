@@ -136,3 +136,35 @@ assert.ok(ui.restoreSetHistory(stateEntries[--cursor]));
 assert.equal(cursor,0);
 assert.equal(gridOpen,false);
 console.log('PASS: English card detail → search results → original set page → box list');
+
+// Shared card links must not survive a return to the bare catalogue. Exercise
+// the same close handler used for Back and for dismissal during a slow fetch.
+const sharedCard='https://example.test/?ref=mobile&set=EN-TCG1169&card=26#cardinfo';
+Object.assign(ui, {URL, location:new URL(sharedCard), CI_PANEL_REQUEST:0});
+ui.document.body.style={};
+modal.classList={contains:key=>key==='ci-panel'||(key==='open'&&gridOpen),remove(){gridOpen=false;},add(){},toggle(){}};
+vm.runInContext(html.slice(html.indexOf('function closeAnyModal() {'),html.indexOf("document.addEventListener('keydown'",html.indexOf('function closeAnyModal() {'))),ui);
+const savedUrls=[sharedCard];
+for(const method of ['replaceState','pushState']){
+  const save=history[method];
+  history[method]=(state,title,href)=>{
+    save(state);
+    savedUrls[cursor]=ui.location.href=href;
+  };
+}
+await ui.EnglishCatalog.open(en.code,false,'26');
+assert.equal(cursor,2);
+assert.equal(savedUrls[2],sharedCard);
+assert.equal(savedUrls[1],'https://example.test/?ref=mobile&set=EN-TCG1169#cardinfo');
+for(const i of [1,0]){
+  ui.location.href=savedUrls[--cursor];
+  assert.ok(ui.restoreSetHistory(history.state));
+  assert.equal(cursor,i,'URL cleanup must not push a second entry');
+}
+assert.equal(gridOpen,false);
+assert.equal(savedUrls[0],'https://example.test/?ref=mobile#cardinfo');
+assert.equal(history.state.page,'cardinfo');
+assert.equal(savedUrls[2],sharedCard,'The forward card entry remains shareable');
+ui.location.href='https://example.test/?set=SM3%2B#cardinfo';
+assert.equal(ui.englishSetUrl(null),ui.location.href,'Non-English links are untouched');
+console.log('PASS: shared English card and grid URLs, close without reopening on refresh');

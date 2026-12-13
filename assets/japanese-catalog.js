@@ -62,6 +62,43 @@
     }
     return bySource;
   }
+  const mirrorLabels = {'monster-ball':'몬스터볼 미러', 'master-ball':'마스터볼 미러'};
+  let mirrorRequest;
+  function ensure151Mirrors() {
+    if (!mirrorRequest) mirrorRequest = fetch('/data/pokemon-151-mirrors.json?v=1', {signal:AbortSignal.timeout(6000)})
+      .then(response => {
+        if (!response.ok) throw Error('Japanese 151 mirror list unavailable');
+        return response.json();
+      }).then(data => {
+        const groups = Object.entries(data?.mirrors || {});
+        const ids = new Set();
+        if (data?.setCode !== 'SV2a' || data.language !== 'ja' || groups.length !== 153) throw Error('Invalid Japanese 151 mirror list');
+        for (const [number, group] of groups) {
+          if (!/^\d{3}\/165$/.test(number) || !/^\d+$/.test(group?.baseId) || !Array.isArray(group.printings) ||
+              group.printings.length !== 2 || new Set(group.printings.map(p => p.finish)).size !== 2) throw Error('Invalid Japanese 151 printing group');
+          for (const p of group.printings) {
+            if (!mirrorLabels[p.finish] || !/^\d+$/.test(p.id) || ids.has(p.id) || p.id === group.baseId ||
+                !p.name?.includes('[SV2a '+number+']') || !p.image?.startsWith('https://cdn.snkrdunk.com/')) throw Error('Invalid Japanese 151 printing');
+            ids.add(p.id);
+          }
+        }
+        return data.mirrors;
+      }).catch(() => { mirrorRequest = null; return null; });
+    return mirrorRequest;
+  }
+  function expand151Mirrors(cards, mirrors) {
+    return cards.flatMap(base => {
+      const entry = mirrors?.[base.number];
+      const standard = {...base, finish:'standard'};
+      if (!entry || String(base.id) !== entry.baseId) return [standard];
+      const prints = entry.printings.filter(row => mirrorLabels[row.finish] && /^\d+$/.test(row.id));
+      return [{...standard, versionLabel:'일반판'}, ...prints.map(row => ({
+        id:row.id, name:row.name, image:row.image, number:base.number, finish:row.finish,
+        baseDisplayName:base.name, versionLabel:mirrorLabels[row.finish], rarity:base.rarity,
+        sourceUrl:'https://snkrdunk.com/apparels/' + row.id
+      }))];
+    });
+  }
   function enrichSetCards(cards,bySource){
     return cards.map(card=>{
       const reference=bySource?.get(String(card.url||card.sourceUrl||''));
@@ -219,5 +256,5 @@
       brand:'pokemon',_brand:'pokemon',kind:'card',_productKind:'card',language:'ja',setCode:card.setCode,
       number:card.number,productNumber:'pkmn-tcg-'+card.setCode+'-'+String(card.number).split('/')[0]} : null;
   }
-  return {ensureData, configure, decode, setProducts, getSearchRows, prepareQuery, acceptsQuery, matches, href, find, title, getProduct, indexSetReferences, enrichSetCards, ensureSetMetadata};
+  return {ensureData, configure, decode, setProducts, getSearchRows, prepareQuery, acceptsQuery, matches, href, find, title, getProduct, indexSetReferences, enrichSetCards, ensureSetMetadata, expand151Mirrors, ensure151Mirrors};
 });

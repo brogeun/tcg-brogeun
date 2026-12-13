@@ -268,3 +268,17 @@ test('real contained-card panel remains closed when its selected metadata finish
     release();await opening;assert.equal(b.nodes.get('setGridContent').innerHTML,before);assert.equal(b.modal.classes.has('open'),false);
   }finally{fs.rmSync(files.root,{recursive:true,force:true});}
 });
+
+test('box images and identities survive unavailable Japanese display metadata',async()=>{
+  const files=temporary([row('a')]);
+  try{
+    const b=gridBrowser(files,async()=>({ok:false,status:503}));
+    b.context.JapaneseCardNames.ensureDisplayData=async()=>false;
+    await b.open('SV4K');
+    const html=b.nodes.get('setGridContent').innerHTML;
+    assert.match(html,/src="\/keep-a\.webp"/);
+    assert.match(html,/&quot;id&quot;:&quot;source-a&quot;/);
+    assert.match(html,/A-card/);
+    assert.doesNotMatch(html,/&quot;rarity&quot;:&quot;C&quot;/);
+  }finally{fs.rmSync(files.root,{recursive:true,force:true});}
+});

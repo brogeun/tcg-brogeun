@@ -12,7 +12,7 @@ const unavailable={ok:false};
 function card(set,number){
   const source=read('cards-by-set/'+set).cards.find(row=>(row.fullId||row.number)===number);
   assert(source,set+' '+number);
-  return {...source,brand:set.startsWith('OP')?'onepiece':'pokemon',language:'ja',boxCode:set,setCode:source.setCode||set,bundle:!!source.isBundle};
+  return {...source,brand:source.brand||(/^(?:OP|EB)\d+$/.test(set)?'onepiece':'pokemon'),language:'ja',boxCode:set,setCode:source.setCode||set,bundle:!!source.isBundle};
 }
 const sourceServices=loadLiveQuote=>({match,fallback,loadProducts:async()=>products,
   loadArtworkBindings:async()=>registry,loadOverrides:async()=>({}),loadDetails:async()=>({cards:{}}),loadLiveQuote,
@@ -74,5 +74,31 @@ test('LEGEND halves never receive the other half or the set quote as their own p
     assert.deepEqual(out.offers.filter(o=>o.kind==='set').map(o=>o.id).sort(),sets.sort());
     for(const offer of out.offers)assert.equal(offer.quote.amount,Number(offer.id));
     assert.match(fallback.render(out,{convert:a=>a}),/두 장 세트 가격/);
+  }
+});
+
+test('artwork corrections retain distinct source, sibling, search and box identities', () => {
+  const corrected = registry.links.filter(proof => proof.brand === 'onepiece' && proof.rejectedProductId);
+  assert.equal(corrected.length, 44);
+  const originalOverrides = read('onepiece-card-overrides');
+  const search = new Map(read('onepiece-official-search').cards.map(c => [c.boxCode + ':' + c.fullId, c]));
+  const boxes = read('card-to-box').cards;
+  for (const proof of corrected) {
+    const key = proof.boxCode + ':' + proof.fullId;
+    const correctedCard = search.get(key);
+    const sibling = search.get(proof.retainedPrinting);
+    assert.equal(correctedCard.productId, proof.id, key);
+    assert.equal(sibling.productId, proof.rejectedProductId, proof.retainedPrinting);
+    assert.notEqual(proof.id, proof.rejectedProductId);
+    assert.equal(originalOverrides[proof.fullId.toUpperCase()], undefined);
+    for (const entry of [correctedCard, sibling]) {
+      assert.ok(boxes[entry.productId]?.some(b => b.setCode === entry.boxCode && b.cardImage === entry.sourceImage), entry.fullId);
+    }
+    const identity = bridge.targetFor(card(proof.boxCode, proof.fullId));
+    const candidates = [proof.id, proof.rejectedProductId].map(id => products.find(p => p.id === id));
+    for (const stale of [[candidates[1]], [{...candidates[0], thumbnailUrl:'https://cdn.snkrdunk.com/other.webp'}, candidates[1]]]) {
+      const reviewed = bridge.reviewedArtworkLinks([identity], stale, registry, match);
+      assert.equal(match.createResolver(stale, reviewed)(identity).id, null, key);
+    }
   }
 });

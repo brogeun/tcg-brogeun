@@ -75,7 +75,7 @@ def pack_card_info(target):
             'originalUrlsPreserved': True, 'originalSourcesModified': False}
 
 
-def pack_vintage_images(target):
+def pack_vintage_images(target, *, serve_static=False):
     """Pack only reviewed artwork in the disposable deployment, preserving URLs."""
     manifest = target / 'pokemon-vintage-image-repairs.json'
     source = target.parent / 'images/pokemon-vintage'
@@ -123,6 +123,8 @@ def pack_vintage_images(target):
         body = path.read_bytes()
         if not 0 < len(body) <= 3_000_000 or len(body) != row.get('bytes') or hashlib.sha256(body).hexdigest() != row.get('sha256'):
             raise ValueError('Vintage artwork bytes differ from the verified source review')
+        if serve_static:
+            continue
         bucket = str(int(match[3]) // VINTAGE_BUCKET_SIZE) if match[3] else 'pooka'
         encoded = base64.b64encode(body).decode('ascii')
         if base64.b64decode(encoded, validate=True) != body:
@@ -136,6 +138,9 @@ def pack_vintage_images(target):
     destination = target / 'pokemon-vintage-packs-v2'
     if destination.exists():
         raise ValueError('Unexpected preexisting vintage artwork packs')
+    if serve_static:
+        return {'artworkFiles': len(declared), 'packFiles': 0, 'fileCountSaved': 0,
+                'originalUrlsPreserved': True, 'originalSourcesModified': False}
     largest = 0
     with tempfile.TemporaryDirectory(dir=target, prefix='.vintage-image-packs-') as folder:
         stage = Path(folder)
@@ -157,7 +162,7 @@ def pack_vintage_images(target):
 
 
 
-def pack_reviewed_pokemon_images(target):
+def pack_reviewed_pokemon_images(target, *, serve_static=False):
     """Pack the reviewed additions without changing their original image URLs."""
     manifest = target / 'pokemon-contained-supplements.json'
     source = target.parent / 'images/pokemon-contained'
@@ -194,6 +199,8 @@ def pack_reviewed_pokemon_images(target):
         digest = hashlib.sha256(body).hexdigest()
         if not 0 < len(body) <= 3_000_000 or row.get('bytes') != len(body) or row.get('sha256') != digest:
             raise ValueError('Reviewed contents artwork bytes differ from the verified original')
+        if serve_static:
+            continue
         encoded = base64.b64encode(body).decode('ascii')
         if base64.b64decode(encoded, validate=True) != body:
             raise ValueError('Reviewed contents artwork base64 round-trip failed')
@@ -203,6 +210,9 @@ def pack_reviewed_pokemon_images(target):
     destination = target / 'pokemon-vintage-packs-v2/reviewed-contents'
     if destination.exists():
         raise ValueError('Unexpected preexisting reviewed contents artwork pack')
+    if serve_static:
+        return {'artworkFiles': len(declared), 'packFiles': 0, 'fileCountSaved': 0,
+                'originalUrlsPreserved': True, 'originalSourcesModified': False}
     body = json.dumps({'schemaVersion':2,'bucketSize':VINTAGE_BUCKET_SIZE,
                        'setCode':'reviewed-contents','bucket':'originals','files':files},
                       ensure_ascii=False,separators=(',',':'),allow_nan=False).encode('utf-8')
@@ -217,6 +227,64 @@ def pack_reviewed_pokemon_images(target):
     shutil.rmtree(source)
     return {'artworkFiles':len(files),'packFiles':1,'fileCountSaved':len(files)-1,
             'largestPackBytes':len(body),'originalUrlsPreserved':True,'originalSourcesModified':False}
+
+
+def static_artwork_fits(target):
+    """Bound the final file count before the next step packs price histories."""
+    if __package__:
+        from .pack_card_history import BUCKET_SIZE, MAX_PACK_BYTES, NAME
+    else:
+        from pack_card_history import BUCKET_SIZE, MAX_PACK_BYTES, NAME
+
+    # Count the complete staged tree, including the function files and images.
+    # Only credit history buckets guaranteed to fit whole, allowing for the
+    # manifest, JSON escaping (at most six bytes per input byte) and metadata.
+    history = target / 'history'
+    projected = 0
+    buckets = {}
+    for path in target.parent.rglob('*'):
+        if path.is_symlink():
+            raise ValueError('Deployment assets must not contain symlinks')
+        if not path.is_file():
+            continue
+        projected += 1
+        if path.parent == history and NAME.fullmatch(path.name):
+            bucket = int(path.stem) // BUCKET_SIZE
+            buckets.setdefault(bucket, []).append(path.stat().st_size)
+    if buckets:
+        projected += 1
+    for sizes in buckets.values():
+        if 6 * sum(sizes) + 256 * (len(sizes) + 1) <= MAX_PACK_BYTES:
+            projected -= len(sizes) - 1
+    return projected <= MAX_ASSET_FILES
+
+
+def publish_pokemon_artwork(target):
+    """Serve verified originals directly when the deployment fits Pages."""
+    repairs = target / 'card-catalog-repairs.json'
+    if repairs.is_file():
+        for row in json.loads(repairs.read_bytes()).get('pokemonPlaceholderPhotos', []):
+            image = row['localImage']
+            if not re.fullmatch(r'/images/pokemon/[a-z0-9-]+\.(jpg|webp)', image):
+                raise ValueError('Invalid Pokémon replacement photo path')
+            photo = target.parent / image.lstrip('/')
+            if not photo.is_file() or hashlib.sha256(photo.read_bytes()).hexdigest() != row['sha256']:
+                raise ValueError('Missing or mismatched Pokémon printing photo: ' + image)
+    routing = target.parent / '_routes.json'
+    direct = routing.is_file() and static_artwork_fits(target)
+    vintage = pack_vintage_images(target, serve_static=direct)
+    contents = pack_reviewed_pokemon_images(target, serve_static=direct)
+    if direct:
+        # Change only the disposable publication. Existing packed releases
+        # still need both routes in the repository's original configuration.
+        routes = json.loads(routing.read_bytes())
+        image_routes = {'/images/pokemon-vintage/*', '/images/pokemon-contained/*'}
+        routes['include'] = [r for r in routes['include'] if r not in image_routes]
+        temporary = routing.with_suffix('.json.tmp')
+        temporary.write_text(json.dumps(routes, indent=2) + '\n', encoding='utf-8')
+        temporary.replace(routing)
+    return {'publicVintageImagePacks': vintage, 'publicReviewedPokemonImagePacks': contents,
+            'staticArtwork': direct, 'originalSourcesModified': False}
 
 
 def prepare_search_catalogue(target):
@@ -262,7 +330,7 @@ def main():
     parser.add_argument('--data-dir', type=Path, default=Path('_deploy/data'))
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--check-limits', action='store_true', help='Validate the complete deployment without changing files')
-    mode.add_argument('--pack-vintage-images', action='store_true', help='Pack reviewed images after the complete disposable deployment copy exists')
+    mode.add_argument('--pack-vintage-images', action='store_true', help='Verify reviewed images and pack them only when the file budget requires it')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     target = args.data_dir.resolve()
@@ -273,9 +341,7 @@ def main():
         print(json.dumps(check_limits(target.parent)))
         return
     if args.pack_vintage_images:
-        print(json.dumps({'publicVintageImagePacks': pack_vintage_images(target),
-                          'publicReviewedPokemonImagePacks': pack_reviewed_pokemon_images(target),
-                          'originalSourcesModified': False}))
+        print(json.dumps(publish_pokemon_artwork(target)))
         return
     removed = []
     for pattern in ('card-index-platform-universe*', 'card-index-platform-history*',

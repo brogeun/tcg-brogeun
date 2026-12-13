@@ -289,7 +289,7 @@ def emit_official_set(root, outputs, manifest, view, source_game, pid, product, 
              'code': product.get('code') or '', 'sourceGame': source_game,
              'sourcePackTitle': product['name'], 'language': 'ja',
              'packageKind': product.get('kind') or 'unspecified', 'officialProductId': pid,
-             'officialSourceUrl': product['url'], 'sourceAsOf': data['fetchedAt'],
+             'officialSourceUrl': product['url'], 'sourceAsOf': product.get('inventoryUpdatedAt') or data['fetchedAt'],
              'coverage': 'official-product-list', 'officialComplete': True, 'cardCount': len(rows),
              'file': '/data/tcg-card-info/' + view + '/' + key + '.json',
              'image': boxes[0].get('image') or '', 'coverType': 'box',
@@ -335,6 +335,18 @@ def load_sources(root):
                 continue
         data = json.loads(gzip.decompress(path.read_bytes()) if path.suffix == '.gz' else path.read_bytes())
         data = apply_resolutions(root, data)
+        update_path = root / 'data/official-card-contents/product-updates' / (game + '.json')
+        if update_path.is_file():
+            known = {str(product['id']) for product in data['products']}
+            for product in json.loads(update_path.read_bytes()):
+                # A newer full archive takes precedence once it contains the set.
+                if str(product['id']) in known:
+                    continue
+                product['inventoryUpdatedAt'] = product['fetchedAt']
+                data['products'].append(product)
+                if 'expectedProducts' in data:
+                    data['expectedProducts'] += 1
+                known.add(str(product['id']))
         if data.get('game') != game or not official_url(data.get('sourceUrl'), game) or not data.get('fetchedAt'):
             raise ValueError('Invalid official source identity: ' + game)
         products = data.get('products')

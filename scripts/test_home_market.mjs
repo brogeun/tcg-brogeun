@@ -53,7 +53,7 @@ for(const product of [
   const home=ctx._homePriceRowHTML(product,0);
   assert.ok(home.includes(expected));
   assert.equal(nodes['#pxSource'].textContent,'SNKRDUNK · 수집 시점 출품가');
-  if(product._productKind==='card')assert.equal(nodes['#pxLabel'].textContent,'A급(미개봉) 기준');
+  if(product._productKind==='card')assert.equal(nodes['#pxLabel'].textContent,'A급(싱글) 기준');
 }
 assert.match(html,/const FX_READY =/);
 assert.match(html,/async function showPriceDetailPanel\(productId\) \{[\s\S]*?await FX_READY/);

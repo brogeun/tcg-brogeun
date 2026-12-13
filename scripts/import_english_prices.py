@@ -160,6 +160,9 @@ def merge(data, snapshot):
             combined.update({s['url']: s for s in accepted})
             p.update(sales=sorted(combined.values(), key=lambda s:s['date'], reverse=True), rejectedSales=rejected, sourceSalesCount=snapshot.get('sourceSalesCount'), salesFetchedAt=snapshot['observedAt'], salesCoverage='public-recent-sample')
             report['acceptedSales'] += len(accepted); report['rejectedSales'] += rejected
+        # A set-level quote refresh does not verify a previously rejected PSA 10 sale.
+        if price and not p.get('sales') and (p.get('rejectedSales') or previous.get('status') == 'unverified'):
+            p['status'] = 'unverified'
         card['psa10'] = p; report['matched'] += 1
         report['priced' if price else 'noPrice'] += 1
     if kind == 'card' and (len(snapshot['rows']) != 1 or len(snapshot.get('sales', [])) != snapshot.get('sourceSalesCount')):

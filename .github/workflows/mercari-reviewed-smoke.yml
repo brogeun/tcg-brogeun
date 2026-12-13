@@ -1,0 +1,39 @@
+name: Check reviewed Mercari listing pages
+on:
+  pull_request:
+    paths:
+      - 'scripts/mercari_rendered.py'
+      - 'scripts/collect_mercari_references.py'
+      - '.github/workflows/mercari-reviewed-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  reviewed-listings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/collect_mercari_references.py
+            /scripts/mercari_rendered.py
+            /scripts/test_collect_mercari_references.py
+            /config/onepiece-mercari-artwork-reviews-20261101.json
+            /data/onepiece-mercari-artwork-evidence.json
+            /data/onepiece-mercari-discovery-seeds.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install the public listing reader
+        run: |
+          python -m pip install 'playwright==1.56.0'
+          if ! command -v google-chrome && ! command -v chromium; then
+            python -m playwright install --with-deps chromium
+          fi
+      - run: python scripts/test_collect_mercari_references.py
+      - name: Inspect the four reviewed item pages
+        run: |
+          python scripts/collect_mercari_references.py --watchlist data/onepiece-mercari-discovery-seeds.json \
+            --output .cache/mercari-reviewed-smoke.json --max-items 4 --timeout 15 --check-reviewed-dom

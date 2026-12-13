@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Refresh a bounded watchlist of public Mercari listing references.
 
-Only original public HTML is fetched. Its displayed price is a listing reference,
+Original public HTML supplies listing prices. Approved listings can also use their rendered product details. Its displayed price is a listing reference,
 never an exact-card valuation or proof of a completed transaction. Missing status,
 language, edition and grade stay unknown. No login, Joocasa, browser emulation,
 paid service, or automatic search-discovery API is used.
@@ -71,6 +71,9 @@ class PublicListingHTML(HTMLParser):
         self.current_button: list[str] | None = None
         self.buttons: list[str] = []
         self.in_recommendations = False
+        self.feature_depth = 0
+        self.feature_text = None
+        self.features = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -80,6 +83,12 @@ class PublicListingHTML(HTMLParser):
             self.skip += 1
         if tag == "meta":
             self.meta[attrs.get("name") or attrs.get("property") or ""] = attrs.get("content", "")
+        if not self.skip and tag == "section":
+            if self.feature_depth or attrs.get("data-testid") == "item-feature-section":
+                self.feature_depth += 1
+        if self.feature_depth and tag == "a" and attrs.get("data-location") == "item_details:item_info:metadata_link":
+            if re.match(r"^/(?:en/)?search\?", attrs.get("href", "")):
+                self.feature_text = []
         if tag == "title":
             self.in_title = True
         if tag == "h1" and not self.skip:
@@ -91,6 +100,11 @@ class PublicListingHTML(HTMLParser):
             self.current_button = []
 
     def handle_endtag(self, tag):
+        if tag == "a" and self.feature_text is not None:
+            self.features.append("".join(self.feature_text).strip())
+            self.feature_text = None
+        if tag == "section" and self.feature_depth:
+            self.feature_depth -= 1
         if tag == "script" and self.ld_buffer is not None:
             try:
                 document = json.loads("".join(self.ld_buffer))
@@ -109,7 +123,7 @@ class PublicListingHTML(HTMLParser):
         if tag == "h1" and self.in_heading:
             self.in_heading = False
             source_title = self.meta.get("og:title") or "".join(self.title_parts)
-            source_title = re.sub(r"\s*(?:by メルカリ|- メルカリ)$", "", source_title).strip()
+            source_title = re.sub(r"\s*(?:(?:by|-) (?:メルカリ|Mercari))$", "", source_title).strip()
             self.in_listing_header = not self.in_recommendations and "".join(self.heading_parts).strip() == source_title
         if tag == "button" and self.current_button is not None:
             self.buttons.append("".join(self.current_button).strip())
@@ -123,6 +137,8 @@ class PublicListingHTML(HTMLParser):
         if self.in_title:
             self.title_parts.append(data)
         if not self.skip and data.strip():
+            if self.feature_text is not None:
+                self.feature_text.append(data)
             self.visible_parts.append(data.strip())
             if data.strip() in {"商品の説明", "商品の情報", "コメント"}:
                 self.in_listing_header = False
@@ -189,12 +205,21 @@ def parse_listing(html: str, item: dict[str, Any], observed_at: str) -> dict[str
     parser = PublicListingHTML()
     parser.feed(html)
     title = parser.meta.get("og:title") or "".join(parser.title_parts)
-    title = re.sub(r"\s*(?:by メルカリ|- メルカリ)$", "", title).strip()
+    title = re.sub(r"\s*(?:(?:by|-) (?:メルカリ|Mercari))$", "", title).strip()
     if not title:
         raise ValueError("Original HTML did not contain a listing title")
     visible = "\n".join(parser.visible_parts).split("この商品を見ている人におすすめ", 1)[0]
     details = visible.split("商品の説明", 1)[1].partition("\n出品者\n")[0] if "商品の説明" in visible else ""
     identity = infer_identity(title, details)
+    kinds = {normalize(text).strip() for text in parser.features if normalize(text).strip().startswith("種別")}
+    if len(kinds) == 1 and re.fullmatch(r"種別\s*:\s*シングルカード\s*1\s*枚", next(iter(kinds))):
+        if identity["quantity"] in (None, 1) and identity["bundle"] is not True:
+            identity.update(quantity=1, bundle=False)
+    elif kinds and identity["quantity"] in (None, 1):
+        # An ambiguous source filter cannot establish a single card; keep any known bundle evidence.
+        identity["quantity"] = None
+        if identity["bundle"] is False:
+            identity["bundle"] = None
     buttons = {re.sub(r"\s+", "", normalize(button)) for button in parser.buttons}
     public_labels = set(parser.listing_header)
     labels = buttons | public_labels
@@ -218,7 +243,13 @@ def parse_listing(html: str, item: dict[str, Any], observed_at: str) -> dict[str
             if not isinstance(offer, dict) or offer.get("@type") != "Offer":
                 continue
             urls = [entry for entry in (product.get("url"), offer.get("url")) if entry]
-            if (not urls or any(url != item["sourceUrl"] for url in urls)
+            item_urls = {item["sourceUrl"]}
+            pictures = product.get("image")
+            pictures = pictures if isinstance(pictures, list) else [pictures]
+            if (parser.meta.get("og:url") == item["sourceUrl"] and product.get("productID") == item["itemId"]
+                    and title == product.get("name") and parser.meta.get("og:image") and parser.meta["og:image"] in pictures):
+                item_urls.add(item["sourceUrl"].replace("/item/", "/en/item/"))
+            if (not urls or any(url not in item_urls for url in urls)
                     or (product.get("sku") and product["sku"] != item["itemId"])
                     or offer.get("priceCurrency") != currency or str(offer.get("price")) != str(amount)):
                 continue
@@ -381,7 +412,7 @@ def load_watchlist(path: Path, max_items: int) -> list[dict[str, Any]]:
 
 def refresh(items: list[dict[str, Any]], previous: dict[str, Any], observed_at: str,
             fetcher: Callable[[str, float], str] = fetch_public_html, timeout: float = 20,
-            *, reviews=None, digest=photo_digest) -> dict[str, Any]:
+            *, reviews=None, digest=photo_digest, render=None) -> dict[str, Any]:
     old = {row.get("itemId"): row for row in previous.get("references", []) if isinstance(row, dict)}
 
     def collect(item):
@@ -400,6 +431,8 @@ def refresh(items: list[dict[str, Any]], previous: dict[str, Any], observed_at: 
             row.update({"lastAttemptAt": observed_at, "fetchStatus": "error", "stale": True,
                         "verification": "unverified", "valuationEligible": False,
                         "lastError": type(error).__name__ + ": " + str(error)[:180]})
+            if isinstance(error, HTTPError):
+                row["httpStatus"] = error.code
             row["lastKnownSaleStatus"] = row.get("saleStatus", "unknown")
             row["saleStatus"] = "unknown"
             row["statusEvidence"] = None
@@ -409,13 +442,14 @@ def refresh(items: list[dict[str, Any]], previous: dict[str, Any], observed_at: 
 
     with ThreadPoolExecutor(max_workers=min(3, len(items))) as pool:
         rows = list(pool.map(collect, items))
+    render_outcomes = render(rows, timeout) if render else {}
     succeeded = sum(row["fetchStatus"] == "ok" for row in rows)
     verified = [row for row in rows if verified_listing(row)]
     return {
         "schemaVersion": 1, "source": "mercari", "updatedAt": observed_at,
         "coverage": {"mode": "watchlist", "discovery": "manual_urls", "trackedCount": len(items),
                      "fetchedCount": succeeded, "errorCount": len(rows) - succeeded, "verifiedQuoteCount": len(verified),
-                     "searchUrlTemplate": SOURCE_SEARCH_URL,
+                     "renderedReview": render_outcomes, "searchUrlTemplate": SOURCE_SEARCH_URL,
                      "notes": ["Known public listing URLs are refreshed; new listings are not automatically discovered.",
                                "Prices are listing references. Unknown sale status is preserved; sold dates are not inferred.",
                                "Reference candidates are excluded from portfolio valuations and market-price averages."]},
@@ -429,6 +463,8 @@ def main(argv=None) -> int:
     parser.add_argument("--output", type=Path, default=REPO_ROOT / "data/mercari-references.json")
     parser.add_argument("--max-items", type=int, default=20)
     parser.add_argument("--timeout", type=float, default=20)
+    parser.add_argument("--check-reviewed-dom", action="store_true",
+                        help="Read all selected reviewed item pages and fail unless each rendered listing was confirmed")
     args = parser.parse_args(argv)
     if not 1 <= args.max_items <= 100 or not 1 <= args.timeout <= 60:
         parser.error("max-items must be 1..100 and timeout 1..60 seconds")
@@ -437,13 +473,21 @@ def main(argv=None) -> int:
         previous = json.loads(args.output.read_text(encoding="utf-8")) if args.output.exists() else {}
         if not isinstance(previous, dict):
             raise ValueError("Previous output must be a JSON object")
-        result = refresh(items, previous, utc_now(), timeout=args.timeout, reviews=approved_reviews(REPO_ROOT))
+        if __package__:
+            from .mercari_rendered import observe_reviewed
+        else:
+            from mercari_rendered import observe_reviewed
+        result = refresh(items, previous, utc_now(), timeout=args.timeout, reviews=approved_reviews(REPO_ROOT),
+                         render=lambda rows, timeout: observe_reviewed(rows, timeout, utc_now, check_all=args.check_reviewed_dom))
         args.output.parent.mkdir(parents=True, exist_ok=True)
         temporary = args.output.with_name(args.output.name + ".tmp")
         temporary.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         temporary.replace(args.output)
         print(json.dumps({"source": "mercari", **{key: result["coverage"][key] for key in
-            ("trackedCount", "fetchedCount", "errorCount", "verifiedQuoteCount")}}, ensure_ascii=False))
+            ("trackedCount", "fetchedCount", "errorCount", "verifiedQuoteCount", "renderedReview")}}, ensure_ascii=False))
+        if args.check_reviewed_dom:
+            outcomes = result["coverage"]["renderedReview"]
+            return 0 if len(outcomes) == len(items) and all(value == "confirmed" for value in outcomes.values()) else 1
         return 0 if result["coverage"]["fetchedCount"] else 1
     except (OSError, ValueError, TypeError) as error:
         print("Mercari reference refresh failed: " + str(error), file=sys.stderr)

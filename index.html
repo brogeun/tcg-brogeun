@@ -10473,7 +10473,7 @@ function closeAnyModal() {
   if (modal?.classList.contains('ci-panel')) {
     CI_PANEL_REQUEST++;
     // Back to the list or dismissal while the linked set is still fetching.
-    if (!history.state?.tcgSetView && modal.querySelector('[data-enc-close]')) {
+    if (modal.querySelector?.('[data-enc-close]') && typeof history !== 'undefined' && !history.state?.tcgSetView) {
       const href = englishSetUrl(null);
       if (href !== location.href) history.replaceState(history.state, '', href);
     }

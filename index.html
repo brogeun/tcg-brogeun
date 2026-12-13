@@ -2580,13 +2580,13 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
 <script src="/assets/home-market.js?v=20260916-1"></script>
 <script src="/assets/anniversary-market.js?v=20261209-card-back"></script>
 <script src="/assets/card-artwork.js?v=20261104-modular1"></script>
-<script src="/assets/price-expanded.js?v=20261213-grades5"></script>
+<script src="/assets/price-expanded.js?v=20261213-grade-v5"></script>
 <script src="/assets/card-favorites.js?v=20261113-hubperf-r1"></script>
 <link rel="stylesheet" href="/assets/news-detail.css?v=20260907-news1">
 <script src="/assets/news-detail.js?v=20260908-links1"></script>
 <link rel="stylesheet" href="/assets/card-favorites.css?v=20260907-favorites1">
 <script src="/assets/card-search-client.js?v=20261113-search-pages1"></script>
-<script src="/assets/app-route-loader.js?v=20261213-artist-layout"></script>
+<script src="/assets/app-route-loader.js?v=20261213-artist-layout-grade-availability"></script>
 <script src="/assets/portfolio-summary-client.js?v=20261104-modular1"></script>
 <script src="/assets/card-thumbnails.js?v=20261113-hubperf-r1"></script>
 <script>
@@ -3975,7 +3975,7 @@ async function showPriceDetailPanel(productId) {
         <div id="historyWrap-${productId}" style="margin-top:14px; background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px 16px">
           <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:8px">
             <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap">
-              <div style="font-size:13px; font-weight:700; color:#374151">📈 가격 · 거래량 히스토리</div>
+              <div id="histTitle-${productId}" style="font-size:13px; font-weight:700; color:#374151">📈 가격 · 거래량 히스토리</div>
               <div class="tabs pill" id="histGradeTabs-${productId}" style="margin:0">
                 <div class="tab active" data-g="psa10" style="font-size:11px; padding:4px 10px">PSA10</div>
                 <div class="tab" data-g="psa9" style="font-size:11px; padding:4px 10px">PSA9</div>
@@ -4263,6 +4263,26 @@ async function renderGradesPanel(productId, product) {
     // 정적 기준값: 일일 수집 결과. 아래 라이브 응답이 있으면 현재가를 덮어쓴다.
     const data = await loadCardsDetail();
     const card = data?.cards?.[productId];
+    const source = card?.priceSource || product?.priceSource;
+    const superseded = source?.status === 'superseded' && /^[1-9]\d*$/.test(source.currentProductId);
+    const unavailable = (card || product)?.gradeLastError === 'Source HTTP 404';
+    if (superseded || unavailable) {
+      const status = superseded ? '이전 상품의 시세 조회 종료' : '원본 상품 조회 보류';
+      if (header) header.textContent = status;
+      if (superseded) {
+        grid.innerHTML = `<a href="https://snkrdunk.com/apparels/${source.currentProductId}" target="_blank" rel="noopener noreferrer">현행 상품의 출품가 보기</a>`;
+      } else {
+        const checked = card?.fetchedAt || product?.gradeCheckedAt;
+        grid.textContent = checked ? '마지막 등급 확인 · ' + new Date(checked).toLocaleDateString('ko-KR',{timeZone:'Asia/Seoul'}) : status;
+      }
+      const main = document.getElementById(`detailMainPrice-${productId}`);
+      const original = document.getElementById(`detailOrigPrice-${productId}`);
+      const title = document.getElementById(`histTitle-${productId}`);
+      if (main) main.textContent = superseded ? '시세 조회 종료' : '현재 등급가 확인 보류';
+      if (original) original.textContent = '';
+      if (title) title.textContent = superseded ? '이전 상품의 거래 이력' : '원래 상품의 거래 이력';
+      return;
+    }
     let grades = card?.grades || {};
     const liveNoListingGrades = new Set();
 
@@ -5691,7 +5711,10 @@ async function renderSlidePanel(productId, request = ++SLIDE_PANEL_REQUEST, card
     ? catalogInfo.sets.map(set => `${catalogInfo.sets.length > 1 ? set.code + ' · ' : ''}${set.release || '카드정보에 발매일 미등록'}`).join(' / ')
     : (product && (product.release_date || product.releaseDate)) || '카드정보에 발매일 미등록';
   // 가격 — 별도 페이지와 동일 로직 (최신부터 역순으로 각 등급 첫 non-null)
+  let marketSource = product?.priceSource;
+  let gradeUnavailable = product?.gradeLastError === 'Source HTTP 404';
   function pickLatestPrice(field) {
+    if (gradeUnavailable || marketSource?.status === 'superseded') return null;
     if (!history || !history.length) return null;
     for (let i = history.length - 1; i >= 0; i--) {
       const v = history[i] && history[i][field];
@@ -5711,14 +5734,16 @@ async function renderSlidePanel(productId, request = ++SLIDE_PANEL_REQUEST, card
     try {
       const cdData = await loadCardsDetail();
       const cdCard = cdData?.cards?.[productId];
-      const cdGrades = cdCard?.grades || {};
+      marketSource = cdCard?.priceSource || marketSource;
+      gradeUnavailable = cdCard ? cdCard.gradeLastError === 'Source HTTP 404' : gradeUnavailable;
+      const cdGrades = gradeUnavailable || marketSource?.status === 'superseded' ? {} : cdCard?.grades || {};
       const pick = (g) => g ? (g.lowest_ask ?? g.recent_avg ?? g.last5_avg ?? g.avg ?? g.avg_jpy) : null;
       if (cdGrades.psa10) { psa10Jpy = pick(cdGrades.psa10); psa10Cur = cdGrades.psa10.currency || 'JPY'; }
       if (cdGrades.psa9)  { psa9Jpy  = pick(cdGrades.psa9);  psa9Cur  = cdGrades.psa9.currency  || 'JPY'; }
       if (cdGrades.raw)   { rawJpy   = pick(cdGrades.raw);   rawCur   = cdGrades.raw.currency   || 'JPY'; }
     } catch (e) {}
     // 1순위 — 라이브 현재 출품 최저가로 정적 값을 덮어쓴다.
-    try {
+    if (!gradeUnavailable && marketSource?.status !== 'superseded') try {
       const liveR = await fetch(`/api/card-grades?id=${productId}&v=5`);
       if (liveR.ok) {
         const live = await liveR.json();
@@ -5736,7 +5761,7 @@ async function renderSlidePanel(productId, request = ++SLIDE_PANEL_REQUEST, card
     if (psa9Jpy  == null && !liveNoListingGrades.has('psa9')) psa9Jpy  = pickLatestPrice('psa9_price');
     if (rawJpy   == null && !liveNoListingGrades.has('raw')) rawJpy   = pickLatestPrice('raw_price');
     // 3순위 — product.lastPrice (그리드에서 PSA10/A급으로 데코된 값 — 등급에 맞게 배치)
-    if (product && product.lastPrice) {
+    if (!gradeUnavailable && marketSource?.status !== 'superseded' && product && product.lastPrice) {
       if (product._grade === 'raw') {
         if (rawJpy == null && !liveNoListingGrades.has('raw')) { rawJpy = product.lastPrice; rawCur = product.currency || 'JPY'; }
       } else if (product._grade === 'PSA10' && psa10Jpy == null && !liveNoListingGrades.has('psa10')) {
@@ -5750,7 +5775,7 @@ async function renderSlidePanel(productId, request = ++SLIDE_PANEL_REQUEST, card
     liveNoListingGrades.delete('raw');
     if(product.priceStatus==='no-listings')liveNoListingGrades.add('raw');
   }
-  const topListing = product?._isTop10 && !product.reviewedPrice ? HomeMarket.quote(product) : null;
+  const topListing = !gradeUnavailable && marketSource?.status !== 'superseded' && product?._isTop10 && !product.reviewedPrice ? HomeMarket.quote(product) : null;
   const rawLabel = product?.reviewedPrice ? 'A급(싱글)' : window.AnniversaryMarket?.rawLabel(anniversaryProduct) || 'A급(미개봉)';
   const preferTopRaw = !isBox && (!!topListing || !!anniversaryProduct || !!product?.reviewedPrice);
   if (topListing && !liveNoListingGrades.has('raw')) { rawJpy = topListing.value; rawCur = topListing.currency; }
@@ -5835,7 +5860,8 @@ async function renderSlidePanel(productId, request = ++SLIDE_PANEL_REQUEST, card
         <div class="gc-val">${fmtChip(bgs95Price)}</div>
       </button>
     </div>` : '';
-  const mainPrice = isBox ? boxPrice : preferTopRaw ? rawPrice : (psa10Price ?? rawPrice);
+  const superseded = marketSource?.status === 'superseded' && /^[1-9]\d*$/.test(marketSource.currentProductId);
+  const mainPrice = superseded || gradeUnavailable ? null : isBox ? boxPrice : preferTopRaw ? rawPrice : (psa10Price ?? rawPrice);
   const mainGrade = isBox ? 'box' : preferTopRaw ? 'raw' : psa10Price != null ? 'psa10' : 'raw';
   const mainLabel = isBox
     ? '박스 상품 — 그레이딩 거래 없음'
@@ -5866,20 +5892,20 @@ async function renderSlidePanel(productId, request = ++SLIDE_PANEL_REQUEST, card
   body.innerHTML = `
     <div class="slide-action-row">
       <button type="button" class="slide-btn-primary" id="slideAddPortfolio">포트폴리오 추가</button>
-      <button type="button" class="slide-btn-secondary" id="slideSnkrdunk">SNKRDUNK</button>
+      <button type="button" class="slide-btn-secondary" id="slideSnkrdunk">${superseded ? '현행 SNKRDUNK 상품' : 'SNKRDUNK'}</button>
     </div>
 
     <div class="slide-price-box">
       <div class="slide-price-label">${isBox ? '박스' : (preferTopRaw ? rawLabel : psa10Price ? 'PSA 10' : rawLabel)} 기준</div>
       <div class="slide-price-val" id="slidePriceVal">${fmtChip(mainPrice,mainGrade)}</div>
-      <div class="slide-price-sub" id="slidePriceSub">${liveNoListingGrades.has(mainGrade) ? 'SNKRDUNK · 현재 출품 없음' : isBox && HomeMarket.quote(product) || preferTopRaw ? 'SNKRDUNK · 수집 시점 출품가' : mainLabel}</div>
+      <div class="slide-price-sub" id="slidePriceSub">${superseded ? '이전 상품의 시세 조회 종료' : gradeUnavailable ? '원본 상품 조회 보류' : liveNoListingGrades.has(mainGrade) ? 'SNKRDUNK · 현재 출품 없음' : isBox && HomeMarket.quote(product) || preferTopRaw ? 'SNKRDUNK · 수집 시점 출품가' : mainLabel}</div>
       ${gradeRowHTML}
       ${bgsRowHTML}
     </div>
 
     <div class="slide-chart-section">
       <div class="slide-chart-head">
-        <h2 class="slide-chart-title">가격 · 거래량 히스토리</h2>
+        <h2 class="slide-chart-title">${superseded ? '이전 상품의 거래 이력' : '가격 · 거래량 히스토리'}</h2>
         <button type="button" class="slide-chart-range" aria-label="차트 기간 전체">전체</button>
       </div>
       <div class="slide-chart-wrap">
@@ -5942,7 +5968,7 @@ async function renderSlidePanel(productId, request = ++SLIDE_PANEL_REQUEST, card
     go('price/' + productId);  // 별도 페이지에서 포트폴리오 추가
   };
   document.getElementById('slideSnkrdunk').onclick = () => {
-    const url = (product && product.url) || `https://snkrdunk.com/en/trading-cards/${productId}`;
+    const url = superseded ? `https://snkrdunk.com/apparels/${marketSource.currentProductId}` : (product && product.url) || `https://snkrdunk.com/en/trading-cards/${productId}`;
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 

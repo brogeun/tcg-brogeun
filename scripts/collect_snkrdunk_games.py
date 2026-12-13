@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from game_registry import (ADDITIONAL_GAMES, GAME_REGISTRY, RECOGNITION_GAME_IDS, infer_brand_from_product_number, ip_tags,
@@ -415,10 +415,66 @@ def _catalog_rows(path):
         raise CollectionError('Existing source shard total count mismatch')
     return output
 
-def fair_queue(products, chosen, timestamp_key):
-    """Round-robin games, oldest checked product first within each game."""
+REPLACEMENT_FILE = Path(__file__).resolve().parents[1] / 'config/snkrdunk-reviewed-product-replacements.json'
+QUOTE_FIELDS = ('minPrice', 'lastPrice', 'currency', 'listingCount', 'priceStatus', 'priceCheckedAt', 'priceSource',
+                'catalogAsk', 'grades', 'gradeCheckedAt', 'gradeStatus', 'gradeRunId')
+
+
+def reviewed_replacements(products):
+    """Keep the old source ID and its last observation; route only reviewed, still-retired pairs."""
+    review = json.loads(REPLACEMENT_FILE.read_bytes())
+    reviewed_at = datetime.fromisoformat(review['reviewedAt'].replace('Z', '+00:00'))
+    retired, prioritize = set(), set()
+    for pair in review['pairs']:
+        former, current = pair['retired'], pair['current']
+        old, new = products.get(former['id']), products.get(current['id'])
+        # Re-establish the association every run. A changed/missing paired SKU
+        # must not keep a previously published replacement link active.
+        if old and old.get('gradeStatus') == 'superseded':
+            old['gradeStatus'] = 'awaiting-grade-check'
+            if old.get('priceSource', {}).get('status') == 'superseded':
+                old.update(priceStatus='unverified', priceSource={'source': 'SNKRDUNK', 'status': 'unverified'})
+        if old is None or new is None:
+            continue
+        if not all(row.get('brand') == review['game'] and row.get('kind') == 'card'
+                   and all(row.get(key) == expected[key] for key in ('id', 'name', 'productNumber', 'url'))
+                   for row, expected in ((old, former), (new, current))):
+            continue
+        # Newer source evidence can reactivate a formerly withdrawn product.
+        if any(old.get(key) and datetime.fromisoformat(old[key].replace('Z', '+00:00')) > reviewed_at
+               for key in ('priceCheckedAt', 'gradeCheckedAt')):
+            continue
+        if 'lastSourceQuote' not in old:
+            old['lastSourceQuote'] = {key: old[key] for key in QUOTE_FIELDS if key in old}
+        if 'lastPrice' in old:
+            old['lastPrice'] = None
+        old.update(minPrice=None, listingCount=None, priceCheckedAt=None, priceStatus='superseded',
+                   catalogAsk={'kind': 'lowest_listing_ask', 'condition': 'unspecified', 'amount': None,
+                               'currency': None, 'checkedAt': None, 'sourceUrl': old['url']},
+                   grades={}, gradeCheckedAt=None, gradeStatus='superseded', gradeRunId=None,
+                   priceSource={'source': 'SNKRDUNK', 'status': 'superseded', 'currentProductId': current['id'],
+                                'reviewedAt': review['reviewedAt']})
+        retired.add(former['id'])
+        if not new.get('gradeCheckedAt') or datetime.fromisoformat(new['gradeCheckedAt'].replace('Z', '+00:00')) < reviewed_at:
+            prioritize.add(current['id'])
+    return retired, prioritize
+
+
+def grade_retry_after(row):
+    """A missing product page can reappear. Keep its saved quotes during a seven-day cooldown."""
+    if row.get('gradeLastError') != 'Source HTTP 404' or row.get('gradeStatus') != 'previous-retained-after-error':
+        return None
+    try:
+        attempt = datetime.fromisoformat(row['gradeLastAttemptAt'].replace('Z', '+00:00'))
+        return attempt + timedelta(days=7) if attempt.tzinfo is not None else None
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return None
+
+
+def fair_queue(products, chosen, timestamp_key, prioritize=()):
+    """Round-robin games, with newly reviewed replacements first, then oldest checks."""
     queues = {brand: sorted((row for row in products.values() if row.get('kind') == 'card' and row.get('brand') == brand),
-                             key=lambda row: (row.get(timestamp_key) or '', int(row['id']))) for brand in chosen}
+                             key=lambda row: (row['id'] not in prioritize, row.get(timestamp_key) or '', int(row['id']))) for brand in chosen}
     result = []
     for index in range(max((len(rows) for rows in queues.values()), default=0)):
         for brand in chosen:
@@ -503,6 +559,10 @@ def publish(data_dir, products, streams, chosen, summary, merge_shared=True, mer
                         'recognitionGameId', 'language', 'ipTags', 'minPrice', 'currency',
                         'listingCount', 'priceCheckedAt', 'priceStatus', 'priceSource')
         previous[cid] = {**(old or {}), **{key: item.get(key) for key in compact_keys}}
+        if item.get('gradeStatus') == 'superseded':
+            for key in ('lastPrice', 'grades', 'catalogAsk', 'gradeCheckedAt', 'gradeStatus'):
+                if key in previous[cid]:
+                    previous[cid][key] = item.get(key)
     details = [previous[key] for key in sorted(previous, key=lambda value: (not value.isdigit(), int(value) if value.isdigit() else value))]
     old_groups = catalog.get('byBrand', {})
     group_keys = dict.fromkeys([*old_groups, *GAME_REGISTRY,
@@ -531,11 +591,23 @@ def publish(data_dir, products, streams, chosen, summary, merge_shared=True, mer
                                      'cards-prices.json': price_previous}, original)
     detail_cards = detail.setdefault('cards', {})
     for cid, row in products.items():
-        if row.get('gradeCheckedAt'):
+        if row.get('gradeStatus') == 'superseded':
+            old = detail_cards.setdefault(cid, {'id': cid, 'brand': row['brand'], 'kind': row['kind']})
+            if old.get('grades') and 'lastSourceQuote' not in old:
+                old['lastSourceQuote'] = {key: old[key] for key in ('grades', 'fetchedAt', 'gradeStatus') if key in old}
+            old.update(grades={}, fetchedAt=None, gradeStatus='superseded', priceSource=row['priceSource'])
+        elif row.get('gradeCheckedAt') or detail_cards.get(cid, {}).get('priceSource', {}).get('status') == 'superseded':
             old = detail_cards.get(cid, {})
+            if old.get('priceSource', {}).get('status') == 'superseded':
+                old['priceSource'] = row.get('priceSource', {})
             detail_cards[cid] = {**old, 'id': cid, 'brand': row['brand'], 'kind': row['kind'],
-                                 'grades': row.get('grades', {}), 'fetchedAt': row['gradeCheckedAt'],
+                                 'grades': row.get('grades', {}), 'fetchedAt': row.get('gradeCheckedAt'),
                                  'gradeStatus': row.get('gradeStatus'), 'source': 'SNKRDUNK official condition chips'}
+        if cid in detail_cards:
+            if row.get('gradeStatus') == 'previous-retained-after-error' and row.get('gradeLastError') == 'Source HTTP 404':
+                detail_cards[cid]['gradeLastError'] = row['gradeLastError']
+            else:
+                detail_cards[cid].pop('gradeLastError', None)
     detail.update(ok=True, count=len(detail_cards), multiGameRefreshAt=now)
     atomic_json(detail_path, detail)
     for cid, row in products.items():
@@ -634,7 +706,19 @@ def run(args, client=None):
                 publish(data_dir, products, streams, chosen, summary, not args.no_shared, getattr(args, 'merge_new_search', False))
                 if stream.get('terminal') == 'runtime-budget':
                     raise BudgetExhausted(stream['stoppedReason'])
-        queue = [] if getattr(args, 'skip_grades', False) else fair_queue(products, chosen, 'gradeCheckedAt')
+        retired, prioritize = reviewed_replacements(products)
+        active = {cid: row for cid, row in products.items() if cid not in retired}
+        eligible = {}
+        now = datetime.now(UTC)
+        for cid, row in active.items():
+            retry_after = grade_retry_after(row)
+            if retry_after and retry_after > now:
+                row['gradeNextEligibleAt'] = retry_after.isoformat()
+            else:
+                row.pop('gradeNextEligibleAt', None)
+                eligible[cid] = row
+        summary.update(gradeSupersededProducts=len(retired), gradeDeferred404=len(active) - len(eligible))
+        queue = [] if getattr(args, 'skip_grades', False) else fair_queue(eligible, chosen, 'gradeCheckedAt', prioritize)
         if args.grade_limit:
             queue = queue[:args.grade_limit]
         history_reserve = args.max_seconds * .25 if args.history_limit else 0
@@ -649,6 +733,8 @@ def run(args, client=None):
                         if key in row.get('grades', {}).get(grade, {}):
                             quote[key] = row['grades'][grade][key]
                 row.update(grades=grades, gradeCheckedAt=stamp(), gradeStatus='checked', gradeRunId=summary['runId'])
+                for key in ('gradeLastError', 'gradeLastAttemptAt', 'gradeNextEligibleAt'):
+                    row.pop(key, None)
                 summary['gradeChecks'] += 1
             except PhaseBudgetExhausted:
                 summary['gradePhaseStatus'] = 'time-budget-reached-history-reserved'
@@ -657,11 +743,14 @@ def run(args, client=None):
                 raise
             except (CollectionError, ValueError, UnicodeError) as error:
                 row.update(gradeStatus='previous-retained-after-error', gradeLastError=str(error), gradeLastAttemptAt=stamp())
+                retry_after = grade_retry_after(row)
+                if retry_after:
+                    row['gradeNextEligibleAt'] = retry_after.isoformat()
                 summary['gradeFailures'] += 1
             if index % args.checkpoint_every == 0:
                 publish(data_dir, products, streams, chosen, summary, not args.no_shared, getattr(args, 'merge_new_search', False))
         set_phase()
-        history_queue = fair_queue(products, chosen, 'historyCheckedAt')[:args.history_limit]
+        history_queue = fair_queue(active, chosen, 'historyCheckedAt')[:args.history_limit]
         for index, row in enumerate(history_queue, 1):
             cid = row['id']
             try:
@@ -696,7 +785,7 @@ def run(args, client=None):
                 summary['historyFailures'] += 1
             if index % args.checkpoint_every == 0:
                 publish(data_dir, products, streams, chosen, summary, not args.no_shared, getattr(args, 'merge_new_search', False))
-        partial = summary.get('gradePhaseStatus') or any(summary[key] for key in ('gradeFailures', 'historyFailures', 'listingFailures'))
+        partial = summary.get('gradePhaseStatus') or (not summary['skipCurrentGrades'] and summary['gradeDeferred404']) or any(summary[key] for key in ('gradeFailures', 'historyFailures', 'listingFailures'))
         summary['status'] = 'checkpointed-partial' if partial else 'completed-requested-budgets'
     except (BudgetExhausted, SourceStopped) as error:
         stopped = error
@@ -706,7 +795,7 @@ def run(args, client=None):
         publish(data_dir, products, streams, chosen, summary, not args.no_shared, getattr(args, 'merge_new_search', False))
         raise
     finally:
-        summary.update(finishedAt=stamp(), requests=client.requests,
+        summary.update(finishedAt=stamp(), requests=client.requests, gradeAttempts=summary['gradeChecks'] + summary['gradeFailures'],
                        listingStreamsComplete=all(streams.get(brand + ':' + kind, {}).get('complete') is True for brand in chosen for kind in ('card', 'box')),
                        productCount=len(products), gradeTotalChecked=sum(bool(row.get('gradeCheckedAt')) for row in products.values()))
         publish(data_dir, products, streams, chosen, summary, not args.no_shared, getattr(args, 'merge_new_search', False))

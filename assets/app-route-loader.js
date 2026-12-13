@@ -6,7 +6,7 @@
   const local = (file, version) => '/assets/' + file + '?v=' + version;
   const assets = {
     referencesStyle: {href:local('market-references.css','20261113-hubperf1')},
-    references: {src:local('market-references.js','20261113-hubperf1'),ready:()=>typeof root.MarketReferences?.mountEnglishCard==='function'},
+    references: {src:local('market-references.js','20261213-grade-availability'),ready:()=>typeof root.MarketReferences?.mountEnglishCard==='function'},
     portfolioStyle: {href:local('portfolio-screen.css','20261113-hubperf1')},
     portfolio: {src:local('portfolio-screen.js','20261113-hubperf1'),ready:()=>typeof root.PortfolioScreen?.holdings==='function'&&typeof root.PortfolioScreen?.status==='function'&&!!document.getElementById('pfxStatus')},
     centeringStyle: {href:local('centering-tool.css','20261025-grade-range-v1')},

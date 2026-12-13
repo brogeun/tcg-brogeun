@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - 'index.html'
+      - 'functions/api/card-grades.js'
+      - 'scripts/audit/routing.test.cjs'
+      - 'scripts/audit/price-interactions.test.mjs'
       - 'scripts/test_price_box_names.mjs'
       - 'scripts/build_search_snapshot.cjs'
       - 'scripts/test_search_snapshot.cjs'
@@ -49,6 +52,9 @@ on:
       - 'data/snkrdunk-games/**'
       - 'scripts/build_tcg_card_info.py'
       - 'scripts/collect_snkrdunk_games.py'
+      - 'scripts/test_snkrdunk_games.py'
+      - 'scripts/audit/grade-availability.test.mjs'
+      - 'config/snkrdunk-reviewed-product-replacements.json'
       - 'data/japanese-catalog.json'
       - 'config/english-trainer-kit-packages.json'
       - 'scripts/collect_us_market.py'
@@ -81,6 +87,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /index.html
+            /functions/api/card-grades.js
             /data/price-box-name-overrides.json
             /data/cards-meta-index.json
             /data/cards-meta.json
@@ -137,6 +144,8 @@ jobs:
           python-version: '3.11'
       - name: Check card clicks and exact deployed asset URLs
         run: |
+          python -m unittest discover -s scripts -p test_snkrdunk_games.py
+          node --test scripts/audit/routing.test.cjs scripts/audit/price-interactions.test.mjs scripts/audit/grade-availability.test.mjs
           node --test scripts/test_cardinfo_list_budget.cjs
           python scripts/apply_verified_image_repairs.py --root . --verify-only
           python -m unittest scripts.test_verified_image_repairs

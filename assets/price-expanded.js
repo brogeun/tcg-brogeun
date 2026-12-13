@@ -174,13 +174,18 @@
     const keys=box?[['box','박스']]:grades.map(([key,label])=>[key,key==='raw'&&product.reviewedPrice?'A급(싱글)':key==='raw'&&product.packaging?window.AnniversaryMarket.rawLabel(product):label]);
     const values={};
     const noListingGrades=new Set();
+    const marketSource=detail?.cards?.[id]?.priceSource || product.priceSource;
+    const superseded=marketSource?.status==='superseded' && /^[1-9]\d*$/.test(marketSource.currentProductId);
+    const gradeRecord=detail?.cards?.[id] || product;
+    const gradeUnavailable=gradeRecord.gradeLastError==='Source HTTP 404';
     const staticGrades=detail?.cards?.[id]?.grades || {};
     for (const [key] of keys) {
+      if (superseded || gradeUnavailable) continue;
       values[key]=box ? null : quote(staticGrades[key]);
       const value=latest(history,key+'_price');
       if (!values[key] && positive(value)) values[key]={value:Number(value),currency:'JPY',source:'최근 거래가'};
     }
-    const listing = HomeMarket.quote(product);
+    const listing = superseded || gradeUnavailable ? null : HomeMarket.quote(product);
     if (box && listing) values.box = listing;
     if (!box && product._isTop10 && listing) values.raw = listing;
     if(product.reviewedPrice){
@@ -191,7 +196,7 @@
     if (anniversary) for (const [key] of keys) values[key] = window.AnniversaryMarket.gradeQuote(id,key);
     // A general ungraded product price must never be labelled PSA 10.
     const state={grade:box?'box':product.reviewedPrice || anniversary || product._isTop10 && listing?'raw':values.psa10?'psa10':values.raw?'raw':keys.find(([k])=>values[k])?.[0] || 'psa10',range:'all'};
-    const extURL=(()=>{try{const u=new URL(product.url || `https://snkrdunk.com/apparels/${id}`);return u.protocol==='https:' && /(^|\.)snkrdunk\.com$/.test(u.hostname)?u.href:`https://snkrdunk.com/apparels/${id}`;}catch{return `https://snkrdunk.com/apparels/${id}`;}})();
+    const extURL=superseded ? `https://snkrdunk.com/apparels/${marketSource.currentProductId}` : (()=>{try{const u=new URL(product.url || `https://snkrdunk.com/apparels/${id}`);return u.protocol==='https:' && /(^|\.)snkrdunk\.com$/.test(u.hostname)?u.href:`https://snkrdunk.com/apparels/${id}`;}catch{return `https://snkrdunk.com/apparels/${id}`;}})();
     panel.innerHTML=`<article class="px-detail" data-product-kind="${box?'box':'card'}">${head()}
       <section class="px-summary" aria-label="상품 기본 정보">
         <div class="px-art">${product.image?`<img src="${escapeHtml(product.image)}" alt="${escapeHtml(name)}" referrerpolicy="no-referrer" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span hidden>이미지 없음</span>`:'<span>이미지 없음</span>'}</div>
@@ -200,10 +205,10 @@
           ${name!==originalName?`<details class="px-original-name"><summary>원문 이름</summary><p class="px-original">${escapeHtml(originalName)}</p></details>`:''}
           <p class="px-pack">${escapeHtml(pack || '카드정보에 확장팩 미등록')}</p>
         </div>
-        <div class="px-actions"><button type="button" id="pxPortfolio" class="px-btn primary">${icon('plus')}포트폴리오 추가</button><a href="${escapeHtml(extURL)}" class="px-btn" target="_blank" rel="noopener noreferrer">${icon('external')}SNKRDUNK</a></div>
+        <div class="px-actions"><button type="button" id="pxPortfolio" class="px-btn primary">${icon('plus')}포트폴리오 추가</button><a href="${escapeHtml(extURL)}" class="px-btn" target="_blank" rel="noopener noreferrer">${icon('external')}${superseded?'현행 SNKRDUNK 상품':'SNKRDUNK'}</a></div>
       </section>
       <div class="px-content"><section class="px-price-box" aria-label="등급별 현재 시세"><div class="px-price-head"><div aria-live="polite"><div class="px-current-label" id="pxLabel"></div><div class="px-current" id="pxCurrent"></div></div><div class="px-source">${icon('info')}<span id="pxSource"></span></div></div><div class="px-grades ${box?'is-box':''}">${keys.map(([key,label])=>`<button type="button" class="px-grade" data-px-grade="${key}" aria-pressed="false"><span class="px-grade-label">${label}</span><span class="px-grade-price"></span></button>`).join('')}</div></section>
-      <section><div class="px-section-head"><h2>가격 · 거래량 히스토리</h2><select class="px-range" id="pxRange" aria-label="차트 기간"><option value="all">전체</option><option value="30">30일</option><option value="90">90일</option><option value="180">180일</option></select></div><div class="px-chart" id="pxChart"></div><div class="px-chart-note" id="pxChartNote"></div></section>
+      <section><div class="px-section-head"><h2>${superseded?'이전 상품의 거래 이력':'가격 · 거래량 히스토리'}</h2><select class="px-range" id="pxRange" aria-label="차트 기간"><option value="all">전체</option><option value="30">30일</option><option value="90">90일</option><option value="180">180일</option></select></div><div class="px-chart" id="pxChart"></div><div class="px-chart-note" id="pxChartNote"></div></section>
       <section><div class="px-section-head"><h2>${box?'박스 시세':'등급별 시세'}</h2></div><table class="px-table"><thead><tr><th scope="col">등급</th><th scope="col">가격</th><th scope="col">7일 변동</th></tr></thead><tbody id="pxGradeRows"></tbody></table><p class="px-chart-note">7일 변동은 최신 거래일과 7일 전 거래가 비교입니다. 비교 데이터가 없으면 —로 표시합니다.</p></section>
       <section><div class="px-section-head"><h2>${box?'상품 정보':'카드 정보'}</h2></div><table class="px-table px-info"><tbody>
         <tr><td>타입</td><td>${box?'박스':'카드'}</td></tr>
@@ -239,7 +244,7 @@
       panel.querySelector('#pxLabel').textContent=keys.find(([k])=>k===state.grade)[1]+' 기준';
       const display=(q,key)=>q?krw(q):anniversary || noListingGrades.has(key)?'출품 없음':'—';
       panel.querySelector('#pxCurrent').textContent=display(q,state.grade);
-      panel.querySelector('#pxSource').textContent='SNKRDUNK · '+(q?.source || (product.reviewedPrice&&product.quoteUnavailable&&state.grade==='raw'?'가격 확인 지연':anniversary?'수집 시점 출품 없음':noListingGrades.has(state.grade)?'현재 출품 없음':'가격 데이터 없음'))+(product.reviewedPrice&&q?.currency==='JPY'?' · ¥'+q.value.toLocaleString('ja-JP'):'');
+      panel.querySelector('#pxSource').textContent=superseded?'이전 상품의 시세 조회 종료':gradeUnavailable?'원본 상품 조회 보류'+(gradeRecord.fetchedAt?' · 마지막 등급 확인 '+koreanTime(gradeRecord.fetchedAt):''):'SNKRDUNK · '+(q?.source || (product.reviewedPrice&&product.quoteUnavailable&&state.grade==='raw'?'가격 확인 지연':anniversary?'수집 시점 출품 없음':noListingGrades.has(state.grade)?'현재 출품 없음':'가격 데이터 없음'))+(product.reviewedPrice&&q?.currency==='JPY'?' · ¥'+q.value.toLocaleString('ja-JP'):'');
       const portfolio=panel.querySelector('#pxPortfolio');
       portfolio.disabled=state.grade.startsWith('bgs');
       portfolio.title=portfolio.disabled?'BGS는 시세 참고용입니다. 현재 포트폴리오는 PSA 10·PSA 9·A급·박스 등급을 지원합니다.':'선택한 등급으로 포트폴리오 추가';
@@ -252,7 +257,7 @@
     // Align action buttons with the summary text on desktop, spanning both columns on mobile.
     update(); observer?.disconnect();observer=new ResizeObserver(draw);observer.observe(panel.querySelector('#pxChart'));
     // Static data renders immediately; live current asks update only this still-active product.
-    if (!box && !anniversary && !product.reviewedPrice) {
+    if (!box && !anniversary && !product.reviewedPrice && !superseded && !gradeUnavailable) {
       const live=await json(`/api/card-grades?id=${encodeURIComponent(id)}&v=5`);
       if (!current() || !live?.ok) return;
       for (const [key] of keys) {

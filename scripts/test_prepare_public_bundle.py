@@ -177,6 +177,42 @@ class PublicBundleTests(unittest.TestCase):
             self.assertEqual((root / 'data/all-cards.json').read_bytes(), original)
             self.assertEqual((root / '_deploy/data/cards-prices.json').read_bytes(), prices)
 
+    def test_public_card_details_are_compacted_without_changing_values_or_repo_bytes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, script = self.fixture(folder)
+            document = {
+                'ok': True,
+                'fetchedAt': '2026-12-13T14:27:19Z',
+                'count': 2,
+                'cards': {
+                    '1': {'id': '1', 'grades': {'raw': {'lowest_ask': 1000, 'currency': 'JPY'}}},
+                    '2': {'id': '2', 'grades': {'psa10': {'lowest_ask': 2000, 'currency': 'JPY'}}},
+                },
+            }
+            original = (json.dumps(document, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+            (root / 'data/cards-detail.json').write_bytes(original)
+            public = root / '_deploy/data/cards-detail.json'
+            public.write_bytes(original)
+            result = subprocess.run([sys.executable, str(script), '--data-dir', str(root / '_deploy/data')],
+                                    cwd=root, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)['publicCardDetails']
+            self.assertEqual(report['cards'], 2)
+            self.assertGreater(report['bytesBefore'], report['bytesAfter'])
+            self.assertTrue(report['valuesPreserved'])
+            self.assertEqual(json.loads(public.read_bytes()), document)
+            self.assertEqual((root / 'data/cards-detail.json').read_bytes(), original)
+
+    def test_public_card_details_stop_when_compaction_still_exceeds_the_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder)
+            path = target / 'cards-detail.json'
+            original = json.dumps({'cards': {'1': {'name': 'x' * 100}}}, indent=2).encode('utf-8')
+            path.write_bytes(original)
+            with patch.object(bundle, 'MAX_ASSET_BYTES', 20), self.assertRaisesRegex(ValueError, 'rows were not removed'):
+                bundle.compact_card_details(target)
+            self.assertEqual(path.read_bytes(), original)
+
     def test_actual_pages_limit_fails_without_truncating_catalogue_or_changing_original(self):
         with tempfile.TemporaryDirectory() as folder:
             root, script = self.fixture(folder)

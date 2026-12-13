@@ -325,6 +325,36 @@ def prepare_search_catalogue(target):
             'perProductChecksPreservedIn': 'cards-prices.json'}
 
 
+def compact_card_details(target):
+    """Compact only the disposable public detail snapshot without changing its JSON values."""
+    path = target / 'cards-detail.json'
+    if not path.exists():
+        return None
+    if path.is_symlink() or path.resolve().parent != target:
+        raise ValueError('Refuse card details outside the generated deploy copy')
+    original = path.read_bytes()
+    payload = json.loads(original)
+    if not isinstance(payload, dict) or not isinstance(payload.get('cards'), dict):
+        raise ValueError('Public cards-detail.json must contain a cards object')
+    body = (json.dumps(payload, ensure_ascii=False, separators=(',', ':'), allow_nan=False) + '\n').encode('utf-8')
+    if len(body) > MAX_ASSET_BYTES:
+        raise ValueError('Public cards-detail.json remains too large for Cloudflare Pages: '
+                         + str(len(body)) + ' bytes; maximum ' + str(MAX_ASSET_BYTES)
+                         + '. Detail rows were not removed; deployment must stop.')
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=target, prefix='.cards-detail-public-', suffix='.tmp', delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(body)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
+    return {'cards': len(payload['cards']), 'bytesBefore': len(original), 'bytesAfter': len(body),
+            'maximumBytes': MAX_ASSET_BYTES, 'valuesPreserved': True,
+            'originalSourcesModified': False}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data-dir', type=Path, default=Path('_deploy/data'))
@@ -358,6 +388,7 @@ def main():
         shutil.rmtree(cache)
         removed.append(cache.name + '/')
     catalogue = prepare_search_catalogue(target)
+    card_details = compact_card_details(target)
     card_info = pack_card_info(target)
     # Images are copied later in the workflow. Their reviewed packs are prepared
     # by the final post-copy pass before checking the complete asset budget.
@@ -373,7 +404,7 @@ def main():
             shutil.rmtree(history)
             removed.append(folder + '/')
     print(json.dumps({'publicIndexSourcesOmitted': removed, 'publicSearchCatalogue': catalogue,
-                      'publicCardInfoPacks': card_info,
+                      'publicCardDetails': card_details, 'publicCardInfoPacks': card_info,
                       'originalSourcesModified': False}))
 
 

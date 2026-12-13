@@ -35,6 +35,15 @@ class Response(io.BytesIO):
     pass
 
 
+def grade_page(cid='1', chips=None):
+    if chips is None:
+        chips = [{'conditionId': condition, 'usedMinPrice': price, 'hasListing': True}
+                 for condition, price in ((18, 20), (22, 100), (23, 50))]
+    model = ['$', '$L5a', None, {'apparelId': int(cid), 'chipsData': {'chips': chips}}]
+    chunk = [1, '5f:' + json.dumps(model) + '\n']
+    return ('<script>self.__next_f.push(' + json.dumps(chunk) + ')</script>').encode()
+
+
 def products(count):
     return [{'id': str(100 + i), 'name': 'Current card ' + str(i), 'lastPrice': 100,
              'currency': 'JPY', 'kind': 'card'} for i in range(count)]
@@ -107,7 +116,7 @@ class DailySnapshotSafetyTests(unittest.TestCase):
             data, original = self.fixture(folder)
             def source(request, **kwargs):
                 if '/sales-chart/' not in request.full_url:
-                    return Response(b'{"conditionId":18,"usedMinPrice":20}{"conditionId":22,"usedMinPrice":100}{"conditionId":23,"usedMinPrice":50}')
+                    return Response(grade_page())
                 if 'OptionId=22' in request.full_url:
                     return Response(b'{"points":[[1700000000000,123]]}')
                 raise urllib.error.HTTPError(request.full_url, 503, 'fixture outage', {}, None)
@@ -157,9 +166,11 @@ class DailySnapshotSafetyTests(unittest.TestCase):
                     target.fetch_grade_min_prices('1')
 
     def test_official_explicit_no_listing_chip_is_verified_absence_not_parse_failure(self):
-        body = (b'{"conditionId":18,"usedMinPrice":7400,"hasListing":true}'
-                b'{"conditionId":22,"usedMinPrice":86800,"hasListing":true,"listingCount":1}'
-                b'{"conditionId":23,"text":"PSA9","hasListing":false}')
+        body = grade_page('881429', [
+            {'conditionId': 18, 'usedMinPrice': 7400, 'hasListing': True},
+            {'conditionId': 22, 'usedMinPrice': 86800, 'hasListing': True, 'listingCount': 1},
+            {'conditionId': 23, 'text': 'PSA9', 'hasListing': False},
+        ])
         with patch.object(target.urllib.request, 'urlopen', lambda *a, **k: Response(body)):
             grades = target.fetch_grade_min_prices('881429')
         self.assertEqual(set(grades), {'raw', 'psa10'})
@@ -171,7 +182,7 @@ class DailySnapshotSafetyTests(unittest.TestCase):
             def source(request, **kwargs):
                 if '/sales-chart/' in request.full_url:
                     return Response(b'{"points":[]}')
-                return Response(b'{"conditionId":18,"usedMinPrice":20}{"conditionId":22,"usedMinPrice":100}{"conditionId":23,"usedMinPrice":50}')
+                return Response(grade_page())
             with self.main_patches(data, products(10), source):
                 target.main()
             self.assertEqual((data / 'history/1.json').read_bytes(), original['history/1.json'])
@@ -185,7 +196,7 @@ class DailySnapshotSafetyTests(unittest.TestCase):
             def source(request, **kwargs):
                 if '/sales-history?' in request.full_url:
                     return Response(json.dumps({'history': [{'date': '2026/10/20', 'price': 100, 'size': 1}] * 20}).encode())
-                return Response(b'{"conditionId":18,"usedMinPrice":20}{"conditionId":22,"usedMinPrice":100}{"conditionId":23,"usedMinPrice":50}')
+                return Response(grade_page())
             with self.main_patches(data, products(10), source):
                 target.main()
             self.assertEqual((data / 'history/1.json').read_bytes(), old)
@@ -202,7 +213,7 @@ class DailySnapshotSafetyTests(unittest.TestCase):
                     day = '2026/10/20' if page == 1 else '2026/10/19'
                     return Response(json.dumps({'history': [
                         {'date': day, 'price': 100 + page, 'size': 1}] * 20}).encode())
-                return Response(b'{"conditionId":18,"usedMinPrice":20}{"conditionId":22,"usedMinPrice":100}{"conditionId":23,"usedMinPrice":50}')
+                return Response(grade_page())
             with self.main_patches(data, products(10), source):
                 target.main()
             result = json.loads(path.read_bytes())
@@ -219,7 +230,7 @@ class DailySnapshotSafetyTests(unittest.TestCase):
                 self.assertNotIn('/sales-history?', request.full_url)
                 if '/sales-chart/' in request.full_url:
                     return Response(b'{"points":[[1794927600000,1000]]}')
-                return Response(b'{"conditionId":18,"usedMinPrice":20}{"conditionId":22,"usedMinPrice":100}{"conditionId":23,"usedMinPrice":50}')
+                return Response(grade_page())
             with self.main_patches(data, products(10), source):
                 target.main()
             result = json.loads(path.read_bytes())
@@ -234,7 +245,7 @@ class DailySnapshotSafetyTests(unittest.TestCase):
             def source(request, **kwargs):
                 if '/sales-history?' in request.full_url:
                     raise urllib.error.HTTPError(request.full_url, 503, 'source outage', {}, None)
-                return Response(b'{"conditionId":18,"usedMinPrice":20}{"conditionId":22,"usedMinPrice":100}{"conditionId":23,"usedMinPrice":50}')
+                return Response(grade_page())
             with self.main_patches(data, products(10), source), self.assertRaises(SystemExit) as result:
                 target.main()
             self.assertEqual(result.exception.code, 1)
@@ -272,7 +283,7 @@ class DailySnapshotSafetyTests(unittest.TestCase):
                     self.fail('Verified box must never request card grade chips')
                 if '/sales-chart/' in request.full_url:
                     return Response(b'{"points":[]}')
-                return Response(b'{"conditionId":18,"usedMinPrice":20}{"conditionId":22,"usedMinPrice":100}{"conditionId":23,"usedMinPrice":50}')
+                return Response(grade_page())
             with self.main_patches(data, products(10), source), patch.object(target, 'collect_card_ids', lambda: {'1', '136031', '136033'}):
                 target.main()
             refreshed = json.loads(path.read_bytes())
@@ -359,7 +370,7 @@ class DailySnapshotSafetyTests(unittest.TestCase):
                     return Response(b'{"history":[]}')
                 if '/sales-chart/' in url:
                     return Response(b'{"points":[]}')
-                return Response(b'{"conditionId":18,"usedMinPrice":20}{"conditionId":22,"usedMinPrice":100}{"conditionId":23,"usedMinPrice":50}')
+                return Response(grade_page())
             with self.main_patches(data, products(10), source), patch.object(target, 'collect_card_ids', lambda: {'1', '216885'}):
                 target.main()
             result = json.loads(path.read_bytes())

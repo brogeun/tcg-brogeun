@@ -556,20 +556,25 @@ class ChinesePriceBackfillTests(unittest.TestCase):
     def test_real_catalog_card_inventory_and_box_configuration_audit(self):
         actual_root = Path(backfill.__file__).resolve().parents[1]
         inventory = backfill.build_inventory(actual_root)
-        self.assertEqual(len(inventory), 13613)
-        self.assertEqual(sum(len(card["refs"]) for card in inventory.values()), 15002)
         catalog = backfill.read_json(actual_root / "data/chinese-catalog.json")
-        self.assertEqual(len(catalog["sets"]), 48)
-        variants = [v for product in catalog["sets"] for v in product["variants"]]
-        self.assertEqual(len(variants), 101)
-        self.assertEqual(sum(v.get("msrpUnit") == "세트" for v in variants), 6)
-        named_boxes = [v for v in variants if v.get("msrpUnit") == "박스" or "박스" in v.get("name", "")]
-        self.assertEqual(len(named_boxes), 15)
+        products = catalog["sets"]
+        references = [(product["code"], row["id"], row["sourceId"])
+                      for product in products for row in backfill.read_json(
+                          actual_root / "data/chinese-sets" / (product["code"] + ".json"))["cards"]]
+        self.assertGreaterEqual(len(inventory), 13613)
+        self.assertEqual({(ref["setCode"], ref["cardId"], sid)
+                          for sid, card in inventory.items() for ref in card["refs"]}, set(references))
+        self.assertEqual(len(references), sum(p["cardCount"] for p in products))
         boxes = backfill.build_box_targets(actual_root)
-        self.assertEqual(len(boxes), 80)
-        self.assertEqual(len({target["setCode"] for target in boxes.values()}), 48)
-        self.assertEqual(sum(target["configurationStatus"] == "verified" for target in boxes.values()), 13)
-        self.assertEqual(sum(target["configurationStatus"] == "needs_verification" for target in boxes.values()), 67)
+        formats = {(p["code"], v["cardsPerPack"]) for p in products for v in p["variants"]
+                   if v.get("cardsPerPack") and v.get("msrpUnit") != "세트"}
+        self.assertEqual({(b["setCode"], b["cardsPerPack"]) for b in boxes.values()}, formats)
+        verified = {(p["code"], v["cardsPerPack"]) for p in products for v in p["variants"]
+                    if v.get("cardsPerPack") and v.get("msrpUnit") != "세트"
+                    and (v.get("msrpUnit") == "박스" or "박스" in v.get("name", ""))
+                    and (v.get("packsPerBox") or 0) > 1}
+        self.assertEqual({(b["setCode"], b["cardsPerPack"]) for b in boxes.values()
+                          if b["configurationStatus"] == "verified"}, verified)
         for code in ("CN-CSM1-5", "CN-CSM2-5"):
             self.assertIsNone(boxes[f"BOX:{code}:6"]["packsPerBox"])
         self.assertEqual(boxes["BOX:CN-151-JU:5"]["configurationStatus"], "needs_verification")

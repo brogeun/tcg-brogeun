@@ -275,11 +275,44 @@ def collect_listing(client, brand, kind, basis, per_page=100, max_pages=2000, st
             continue
     return found, {'complete': False, 'pages': last_page, 'startedPage': start_page, 'terminal': 'page-budget', 'outOfScope': out_of_scope}
 
+def flight_grade_chips(text, expected_id):
+    """Read the ID-bound variant selector in the Japanese product page's Flight stream."""
+    chunks = []
+    for script in re.finditer(r'<script[^>]*>\s*self\.__next_f\.push\((.*?)\)\s*;?\s*</script>', text, re.S):
+        try:
+            chunk = json.loads(script[1])
+        except ValueError:
+            continue
+        if isinstance(chunk, list) and len(chunk) == 2 and chunk[0] == 1 and isinstance(chunk[1], str):
+            chunks.append(chunk[1])
+    # A React model row can span several script chunks. Read only direct
+    # component props, so unrelated products and product-wide minima are ignored.
+    for row in ''.join(chunks).split('\n'):
+        if '"chipsData"' not in row:
+            continue
+        row_id, _, model = row.partition(':')
+        if not re.fullmatch(r'[0-9a-fA-F]+', row_id):
+            continue
+        try:
+            element = json.loads(model)
+        except ValueError:
+            continue
+        if not isinstance(element, list) or len(element) != 4 or element[0] != '$':
+            continue
+        props = element[3]
+        if not isinstance(props, dict) or str(props.get('apparelId')) != str(expected_id):
+            continue
+        data = props.get('chipsData')
+        if isinstance(data, dict) and isinstance(data.get('chips'), list):
+            yield from data['chips']
+
+
 def parse_grade_chips(text, expected_id=None):
-    checked, output = set(), {}
+    output = {}
     by_condition = {value: key for key, value in CONDITIONS.items()}
     records = []
     if expected_id is not None:
+        records.extend(flight_grade_chips(text, expected_id))
         wanted = f'/v2/products/{expected_id}/size-chips'
         for script in re.findall(r'<script[^>]*>([\s\S]*?)</script>', text, re.I):
             if 'size-chips' not in script or '.push(' not in script:
@@ -313,37 +346,33 @@ def parse_grade_chips(text, expected_id=None):
                 continue
     for obj in records:
         condition = obj.get('conditionId') if isinstance(obj, dict) else None
-        if condition not in by_condition:
+        if type(condition) is not int or condition not in by_condition:
             continue
         amount = obj.get('usedMinPrice')
-        absent = obj.get('hasListing') is False
-        if amount is None:
-            if absent:
-                checked.add(condition)
-                candidate = {'currency': 'JPY', 'availability': 'no-listing', 'price_kind': 'lowest_listing_ask'}
-                if by_condition[condition] in output and output[by_condition[condition]] != candidate:
-                    raise CollectionError('Conflicting duplicate grade states')
-                output[by_condition[condition]] = candidate
-            continue
-        if type(amount) not in (int, float) or not math.isfinite(amount) or amount < 0:
-            raise CollectionError('Invalid grade listing price')
-        value = amount
-        if (absent and value > 0) or (value > 0 and obj.get('hasListing') is not True):
-            raise CollectionError('Conflicting grade listing availability')
-        checked.add(condition)
+        listed = obj.get('hasListing')
         count = obj.get('listingCount')
-        if count is not None and (type(count) is not int or count < 0 or count == 0 and value > 0):
+        if amount is not None and (type(amount) not in (int, float) or not math.isfinite(amount) or amount < 0):
+            raise CollectionError('Invalid grade listing price')
+        if count is not None and (type(count) is not int or count < 0):
             raise CollectionError('Invalid grade listing count')
-        quote = {'currency': 'JPY', 'availability': 'listed' if value > 0 else 'no-listing',
-                 'price_kind': 'lowest_listing_ask', 'live_source': 'snkrdunk usedMinPrice'}
-        if value > 0:
-            quote['lowest_ask'] = value
+        quote = {'currency': 'JPY', 'price_kind': 'lowest_listing_ask'}
+        if listed is False:
+            if amount not in (None, 0) or count not in (None, 0):
+                raise CollectionError('Conflicting grade listing availability')
+            quote['availability'] = 'no-listing'
+        else:
+            # Earlier product-bound chips can omit hasListing on a positive ask.
+            # Missing or zero prices, even with a zero count, cannot establish absence.
+            if ('hasListing' in obj and listed is not True) or not positive(amount) or count == 0:
+                raise CollectionError('Unverified grade listing availability or price')
+            quote.update(availability='listed', lowest_ask=amount, live_source='snkrdunk usedMinPrice')
         if count is not None:
             quote['active_count'] = count
-        if by_condition[condition] in output and output[by_condition[condition]] != quote:
+        grade = by_condition[condition]
+        if grade in output and output[grade] != quote:
             raise CollectionError('Conflicting duplicate grade states')
-        output[by_condition[condition]] = quote
-    if checked != set(by_condition):
+        output[grade] = quote
+    if set(output) != set(CONDITIONS):
         raise CollectionError('Incomplete official condition chips; previous quote retained')
     return output
 
@@ -667,7 +696,8 @@ def run(args, client=None):
                 summary['historyFailures'] += 1
             if index % args.checkpoint_every == 0:
                 publish(data_dir, products, streams, chosen, summary, not args.no_shared, getattr(args, 'merge_new_search', False))
-        summary['status'] = 'checkpointed-partial' if summary.get('gradePhaseStatus') or summary['listingFailures'] else 'completed-requested-budgets'
+        partial = summary.get('gradePhaseStatus') or any(summary[key] for key in ('gradeFailures', 'historyFailures', 'listingFailures'))
+        summary['status'] = 'checkpointed-partial' if partial else 'completed-requested-budgets'
     except (BudgetExhausted, SourceStopped) as error:
         stopped = error
         summary.update(status='checkpointed-partial', stoppedReason=str(error))

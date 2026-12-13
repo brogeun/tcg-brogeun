@@ -23,6 +23,7 @@ if __name__ == '__main__' and any(arg == '--brands' or arg.startswith('--brands=
     from collect_snkrdunk_games import main as collect_games_main
     raise SystemExit(collect_games_main(sys.argv[1:]))
 
+from collect_snkrdunk_games import CollectionError, parse_grade_chips
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.support.ui import WebDriverWait
@@ -673,41 +674,13 @@ def fetch_grade_min_prices(card_id: str) -> dict:
     if official_product_kind(html, card_id) == 'box':
         raise VerifiedBoxProduct('Official category 14 box/pack: ' + str(card_id))
 
-    grade_by_condition = {22: "psa10", 23: "psa9", 18: "raw"}
-    grades = {}
-    checked_conditions = set()
-    # chip 객체에는 중첩 객체가 없으며 conditionId 뒤에 usedMinPrice가 위치한다.
-    for obj in re.findall(r'\{[^{}]{0,1200}"conditionId":(?:18|22|23)[^{}]{0,1200}\}', html):
-        cond_match = re.search(r'"conditionId":(18|22|23)', obj)
-        price_match = re.search(r'"usedMinPrice":(\d+)', obj)
-        if not cond_match:
-            continue
-        # The official page omits usedMinPrice when this exact condition is
-        # explicitly marked hasListing:false. This is verified absence, not a
-        # failed request or an empty/partially parsed page.
-        if not price_match:
-            if re.search(r'"hasListing"\s*:\s*false', obj):
-                checked_conditions.add(int(cond_match.group(1)))
-            continue
-        checked_conditions.add(int(cond_match.group(1)))
-        grade = grade_by_condition[int(cond_match.group(1))]
-        price = int(price_match.group(1))
-        if price > 0 and re.search(r'"hasListing"\s*:\s*false', obj):
-            raise ValueError('Conflicting official grade listing availability')
-        if price <= 0:
-            continue
-        info = {
-            "lowest_ask": price,
-            "currency": "JPY",
-            "live_source": "snkrdunk usedMinPrice",
-        }
-        count_match = re.search(r'"listingCount":(\d+)', obj)
-        if count_match:
-            info["active_count"] = int(count_match.group(1))
-        grades[grade] = info
-    if checked_conditions != set(grade_by_condition):
-        raise ValueError('Incomplete official grade chips for ' + str(card_id) + '; previous grades retained')
-    return grades
+    try:
+        chips = parse_grade_chips(html, card_id)
+    except CollectionError as error:
+        raise ValueError(f'Could not verify official grade chips for {card_id}: {error}') from error
+    # The primary catalogue represents explicitly unlisted grades by omission.
+    return {grade: {key: quote[key] for key in ('lowest_ask', 'currency', 'live_source', 'active_count') if key in quote}
+            for grade, quote in chips.items() if 'lowest_ask' in quote}
 
 
 def parse_grade(condition: str) -> str:

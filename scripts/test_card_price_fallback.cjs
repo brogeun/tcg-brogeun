@@ -134,6 +134,13 @@ test('only proven Pokemon M-series zero-padding and full UA namespace formats al
 test('Mercari unknown proof is a reference candidate, never a valuation',()=>{
  const r=api.resolve(target,{mercariReferences:[mercari]});assert.equal(r.status,'candidate');assert.equal(r.amount,500);assert.equal(r.saleStatus,'unknown');assert.equal(r.valuationEligible,false);assert.match(api.render(r),/판매상태 미확인/);
 });
+test('Mercari expired cached detail keeps its original listed price without presenting live availability',()=>{
+ const observedAt=new Date(Date.now()-73*3600000).toISOString(),row={...mercari,saleStatus:'active',observedAt};
+ const result=api.resolve(target,{mercariReferences:[row]});
+ assert.equal(result.amount,500);assert.equal(result.observedAt,observedAt);assert.equal(result.stale,true);assert.equal(result.saleStatus,'unknown');
+ assert.match(api.render(result),/판매상태 미확인/);
+ assert.equal(api.resolve(target,{mercariReferences:[{...row,observedAt:new Date().toISOString()}]}).saleStatus,'active');
+});
 test('Mercari wrong card, game, foreign, grade and lots are rejected',()=>{
  for(const changed of [{cardNumbers:['OP02-120']},{game:'digimon'},{language:'en'},{grade:'PSA10'},{quantity:4},{bundle:true}])assert.equal(api.resolve(target,{mercariReferences:[{...mercari,identity:{...mercari.identity,...changed}}]}).status,'none');
  assert.equal(api.resolve(target,{mercariReferences:[{...mercari,title:'OP17-001 4枚セット'}]}).status,'none');

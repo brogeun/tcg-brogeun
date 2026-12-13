@@ -79,6 +79,35 @@ class IdentityTests(unittest.TestCase):
         self.assertFalse(us.compatible_rarity("Rare Secret", "Hyper Rare"))
         self.assertFalse(us.compatible_rarity("", "Common"))
 
+    def test_reviewed_product_ids_match_even_when_the_quote_disappears(self):
+        anchors = {"source-1": "10"}
+        shard = us.build_shard(catalog(), GROUP, [product()], [], "source", "capture", anchors)
+        self.assertEqual(shard["cards"], {})
+        self.assertEqual(shard["coverage"]["matchedWithoutPrice"], 1)
+        with self.assertRaisesRegex(ValueError, "identity changed"):
+            us.build_shard(catalog(), GROUP, [product(pid=11)], [], "source", "capture", anchors)
+        with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
+            us.build_shard(catalog(), GROUP, [product(), product(pid=11)], [], "source", "capture", anchors)
+
+    def test_promo_review_pins_both_signatures_and_separates_printings(self):
+        source = catalog()
+        source["cards"][0]["rarity"] = ""
+        target = product(rarity="Promo")
+        sealed = {**target, "productId": 12, "name": "Promo Booster Box", "extendedData": [],
+                  "url": "https://www.tcgplayer.com/product/12/promo-box"}
+        review = {"source-1": ["10", "Charizard ex", "223/197", "", target["name"], "223/197", "Promo"]}
+        prices = [PRICE, {**PRICE, "subTypeName": "Normal", "marketPrice": 1}]
+        shard = us.build_shard(source, GROUP, [target, sealed], prices, "source", "capture", card_reviews=review)
+        self.assertEqual(set(shard["cards"]["source-1"]["printings"]), {"Holofoil", "Normal"})
+        self.assertEqual(shard["sealedCatalogue"], [])
+        for changed in (product(rarity="Rare"), product(rarity="Promo", title="Charizard ex (Winner)"),
+                        product(rarity="Promo", number="223/165"), product(rarity="Promo", pid=11)):
+            with self.assertRaises(ValueError):
+                us.build_shard(source, GROUP, [changed], prices, "source", "capture", card_reviews=review)
+        source["cards"][0]["name"] += " (French)"
+        with self.assertRaises(ValueError):
+            us.build_shard(source, GROUP, [target], prices, "source", "capture", card_reviews=review)
+
     def test_real_edition_and_name_suffix_not_stripped(self):
         self.assertEqual(self.build(products=[product(title="Charizard ex (Pokemon Center)")])["cards"], {})
         self.assertNotEqual(us.name("Charizard"), us.name("Charizard ex"))
@@ -164,6 +193,21 @@ class SetMappingTests(unittest.TestCase):
         mappings = us.map_sets([self.entry, duplicate], [GROUP])
         self.assertTrue(all(value["status"] == "ambiguous" for value in mappings.values()))
 
+    def test_shared_reviewed_promo_group_requires_disjoint_card_product_ids(self):
+        first = {**self.entry, "name": "Classic (Blue)"}
+        second = {**self.entry, "code": "EN-RED", "name": "Classic (Red)"}
+        group = {**GROUP, "name": "Classic Collection"}
+        reviews = {}
+        for entry, pid in ((first, "1"), (second, "2")):
+            reviews[entry["code"]] = {"catalogName": entry["name"], "catalogRelease": "2026-01-01",
+                                     "providerName": group["name"], "providerGroupId": group["groupId"],
+                                     "providerRelease": "2026-01-01", "cards": {"row": [pid]}}
+        def mapped():
+            return [m["status"] for m in us.map_sets([first, second], [group], promo_sets=reviews).values()]
+        self.assertEqual(mapped(), ["mapped", "mapped"])
+        reviews["EN-RED"]["cards"]["row"] = ["1"]
+        self.assertEqual(mapped(), ["ambiguous", "ambiguous"])
+
     def test_reviewed_date_override_pins_both_dates_and_group(self):
         source = {"code": "EN-TCG1146", "name": "Triumphant", "release": "2010.11.02"}
         target = {**GROUP, "groupId": 1381, "name": "Triumphant", "publishedOn": "2010-11-03T00:00:00"}
@@ -242,6 +286,23 @@ class SynchronizationTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(run["coverage"]["staleSets"], 1)
         self.assertEqual(us.read_json(self.root / "data/us-market.json")["sets"][0]["status"], "stale")
+
+    def test_reviewed_group_with_a_snapshot_date_publishes_only_exact_product_ids(self):
+        reviewed = {"name": self.entry["name"], "catalogRelease": "2026-01-01",
+                    "providerGroupId": 100, "products": {"source-1": "10"}}
+        us.atomic_json(self.root / "config/english-pop-series-groups.json", {"sets": {"EN-TEST": reviewed}})
+        with mock.patch.dict(GROUP, {"name": "Test Set", "publishedOn": "2026-10-28T20:00:00Z"}):
+            run = us.sync(self.root)
+            self.assertEqual(run["coverage"]["mappedSets"], 1)
+            path = self.root / "data/us-market/EN-TEST.json"
+            self.assertEqual(us.read_json(path)["mapping"]["verifiedProductIds"], 1)
+            saved = path.read_bytes()
+            with mock.patch.dict(GROUP, {"groupId": 99}):
+                self.assertEqual(us.sync(self.root, force=True)["coverage"]["staleSets"], 1)
+                self.assertEqual(path.read_bytes(), saved)
+            with mock.patch.dict(GROUP, {"publishedOn": "2026-10-27T20:00:00Z"}):
+                self.assertEqual(us.sync(self.root, force=True)["coverage"]["staleSets"], 1)
+                self.assertEqual(path.read_bytes(), saved)
 
     def test_whole_provider_failure_retains_manifest(self):
         us.sync(self.root)

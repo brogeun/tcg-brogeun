@@ -19,6 +19,12 @@ class Response(io.BytesIO):
 class HistorySafetyTests(unittest.TestCase):
     day = '2026-10-20'
 
+    def setUp(self):
+        # The fixture's sale day is exactly 40 market-calendar days before this observation.
+        observed_at = datetime(2026, 11, 29, 12, tzinfo=target.JST)
+        clock = self.enterContext(patch.object(target, 'datetime', wraps=datetime))
+        clock.now.side_effect = lambda tz: observed_at.astimezone(tz)
+
     def fixture(self, folder, cid='1'):
         path = Path(folder) / (cid + '.json')
         previous = {'id': cid, 'updatedAt': '2020-01-01T00:00:00Z', 'source': 'old source',
@@ -222,8 +228,8 @@ class HistorySafetyTests(unittest.TestCase):
                 target.fetch_volume('1')
 
     def test_ordered_cutoff_checks_one_following_page_and_stops_without_full_crawl(self):
-        pages = [{'history': [self.row(), self.row(date='2020/01/02')]},
-                 {'history': [self.row(date='2020/01/01')]}]
+        pages = [{'history': [self.row(), self.row(date='2026/10/19')]},
+                 {'history': [self.row(date='2026/10/18')]}]
         with patch.object(target.time, 'sleep', lambda _: None), patch.object(target.urllib.request, 'urlopen',
                 side_effect=[self.reply(payload) for payload in pages]) as opener:
             self.assertEqual(target.fetch_volume('1', days_limit=40), ({self.day: 1}, {self.day: 100}))

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from urllib.error import URLError
 
-from collect_mercari_references import infer_identity, load_watchlist, parse_listing, refresh, valid_item_url
+from collect_mercari_references import approved_reviews, infer_identity, load_watchlist, parse_listing, refresh, valid_item_url
 
 URL = "https://jp.mercari.com/item/m47783276036"
 ITEM = {"itemId": "m47783276036", "sourceUrl": URL, "game": "onepiece"}
@@ -83,6 +83,69 @@ class OriginalListingParsingTests(unittest.TestCase):
         self.assertIsNone(row["identity"]["game"])
         self.assertEqual(row["matchHints"]["game"], "onepiece")
         self.assertEqual(row["matchHints"]["cardNumbers"], [])
+
+
+class ReviewedOriginalOfferTests(unittest.TestCase):
+    review = {
+        "itemId": ITEM["itemId"], "sourceUrl": URL, "cardNumber": "P-071", "officialId": "P-071",
+        "marketName": "ワンピースカードゲーム マルコ P-071 プロモ",
+        "marketImage": f"https://static.mercdn.net/item/detail/orig/photos/{ITEM['itemId']}_1.jpg?123",
+        "language": "ja", "verification": "visual-original-image-review",
+        "reviewStatus": "verified-same-japanese-artwork-and-printed-number",
+        "marketSHA256": "a" * 64, "sourceSHA256": "b" * 64, "reviewedAt": "2026-10-01",
+        "target": {"setCode": "P", "grade": "raw"},
+    }
+
+    def html(self, status="", quantity="1", offer=None):
+        title = self.review["marketName"]
+        structured = '<script type="application/ld+json">' + json.dumps(offer) + '</script>' if offer else ""
+        return page(title, "399", extra=f'<meta property="og:image" content="{self.review["marketImage"]}">'
+                    f'<h1>{title}</h1><div>{status}</div><h2>商品の説明</h2>'
+                    f'<div>種別: シングルカード {quantity}枚</div>{structured}')
+
+    def collect(self, html, digest="a"*64):
+        return refresh([ITEM], {}, NOW, lambda url, timeout: html,
+                       reviews={ITEM["itemId"]: self.review}, digest=lambda *args: digest)
+
+    def test_stored_review_targets_match_approved_photo_and_card_identity(self):
+        reviews = approved_reviews(Path(__file__).resolve().parents[1])
+        self.assertTrue({"m20495784630", "m37239831523", "m46468144944", "m16953308455"} <= set(reviews))
+        for row in reviews.values():
+            self.assertEqual(row["target"]["printedNumber"], row["cardNumber"])
+            self.assertEqual(row["target"]["officialId"], row["officialId"])
+            self.assertEqual(row["target"]["grade"], "raw")
+
+    def test_reviewed_current_single_and_source_header_produce_displayed_ask_only(self):
+        for label, status in (("購入手続きへ", "active"), ("売り切れました", "sold")):
+            record = self.collect(self.html(label))
+            row, = record["verifiedQuotes"]
+            self.assertEqual(row, record["references"][0])
+            self.assertEqual(record["coverage"]["verifiedQuoteCount"], 1)
+            self.assertEqual(row["identity"]["officialId"], "P-071")
+            self.assertEqual(row["price"], {"amount": 399, "currency": "JPY"})
+            self.assertEqual(row["statusEvidence"], "visible_product_header")
+            self.assertEqual(row["saleStatus"], status)
+            self.assertFalse(row["valuationEligible"])
+            self.assertIsNone(row["soldAt"])
+
+    def test_ambiguous_or_changed_photo_title_quantity_or_state_never_verifies_price(self):
+        for html, digest in ((self.html(), "a"*64), (self.html("購入手続きへ", "2"), "a"*64),
+                             (self.html("購入手続きへ").replace("マルコ", "マルコ コピー"), "a"*64),
+                             (self.html("購入手続きへ"), "c"*64),
+                             (self.html().replace("商品の説明</h2>", "商品の説明</h2><p>売り切れました</p>"), "a"*64)):
+            self.assertEqual(self.collect(html, digest)["verifiedQuotes"], [])
+
+    def test_structured_offer_must_be_same_item_amount_currency_and_conclusive_state(self):
+        offer = {"@type": "Offer", "url": URL, "price": 399, "priceCurrency": "JPY",
+                 "availability": "https://schema.org/InStock"}
+        def capture(fields, label=""):
+            return self.collect(self.html(label, offer={"@type": "Product", "offers": dict(offer, **fields)}))
+        self.assertEqual(capture({})["verifiedQuotes"][0]["saleStatus"], "active")
+        self.assertEqual(capture({"availability": "https://schema.org/SoldOut"})["verifiedQuotes"][0]["saleStatus"], "sold")
+        for conflict in ({"url": "https://jp.mercari.com/item/m12345678901"}, {"price": 1},
+                         {"priceCurrency": "USD"}, {"availability": "https://schema.org/OutOfStock"}):
+            self.assertEqual(capture(conflict)["verifiedQuotes"], [])
+        self.assertEqual(capture({}, "売り切れました")["references"][0]["saleStatus"], "unknown")
 
 
 class RefreshAndWatchlistTests(unittest.TestCase):

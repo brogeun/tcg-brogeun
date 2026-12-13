@@ -30,8 +30,10 @@ def build(root=ROOT, source=DEFAULT_SOURCE, report_dir=None):
         rows = by_target[(target, grade)]
         points = []
         for point in histories[(target, grade)]:
-            latest = max((r for r in rows if r['auctionEndAt'][:10] == point['date']), key=lambda r: (r['auctionEndAt'], r['listingId']))
-            points.append({k:point[k] for k in ('date','priceMinor','auctionCount')} | {'sourceUrl':latest['sourceUrl']})
+            daily_rows = [r for r in rows if r['auctionEndAt'][:10] == point['date']]
+            latest = max(daily_rows, key=lambda r: (r['auctionEndAt'], r['listingId']))
+            points.append({k:point[k] for k in ('date','priceMinor','auctionCount')} | {'sourceUrl':latest['sourceUrl'],
+                          'observedAt': max(r['observedAt'] for r in daily_rows)})
         return {**points[-1], 'totalAuctionCount':len(rows), 'history':points}
     cards = {}
     for source_id, facts in catalog.cards.items():

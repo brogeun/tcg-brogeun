@@ -65,6 +65,12 @@ test('Mercari unknown candidate stays outside valuation and retains its own disp
   const {api}=runtime();const html=api.mercariItem({id:'mercari:m123',title:'Candidate',price:{amount:19000,currency:'JPY'},saleStatus:'unknown',verification:'unverified',valuationEligible:false,fetchStatus:'ok',observedAt:'2026-10-29T00:00:00Z',sourceUrl:'https://jp.mercari.com/item/m123'});
   assert.match(html,/参考|참고 매물/);assert.match(html,/판매 상태 미확인/);assert.match(html,/자동 평가액 제외/);assert.match(html,/19,000/);assert.doesNotMatch(html,/판매완료 확인/);
 });
+test('Mercari expired cached listing keeps exact artwork and original price but hides availability',()=>{
+  const {api}=runtime(),base={id:'m123',verification:'verified_exact',saleStatus:'active',fetchStatus:'ok',price:{amount:399,currency:'JPY'}};
+  const expired=api.mercariItem({...base,observedAt:new Date(Date.now()-73*3600000).toISOString()});
+  assert.match(expired,/상품 확인/);assert.match(expired,/399/);assert.match(expired,/판매 상태 미확인/);assert.match(expired,/이전 확인 정보/);assert.doesNotMatch(expired,/판매중 확인/);
+  assert.match(api.mercariItem({...base,observedAt:new Date().toISOString()}),/판매중 확인/);
+});
 test('Mercari failed refresh shows retained information without inventing a new observation time',()=>{
   const {api}=runtime();const html=api.mercariItem({id:'m123',price:{amount:10,currency:'JPY'},saleStatus:'unknown',verification:'unverified',valuationEligible:false,fetchStatus:'error',stale:true},new Date().toISOString());assert.match(html,/확인 미확인/);assert.match(html,/이전 확인 정보, 갱신 지연/);
 });

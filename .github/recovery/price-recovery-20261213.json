@@ -1,8 +1,20 @@
 {
   "kind": "tcghub-price-recovery-deploy",
-  "requestedAt": "2026-12-13T14:31:00Z",
-  "sourceCommit": "9bb6bc4e6c81fd1264e30668508fa86a68ceb533",
-  "failedRun": 48961624171,
-  "failedAttempt": 2,
-  "reason": "The queued reusable workflow was frozen before Restore verified optional Johto assets was added; run the current deployment workflow against the already-published collection snapshot."
+  "requestedAt": "2026-12-13T17:14:00Z",
+  "sourceCommit": "f639710e8599e694c4896e071faea6d7ddbac705",
+  "failedRuns": [
+    {
+      "run": 48961624171,
+      "attempt": 2
+    },
+    {
+      "run": 49084625882,
+      "attempt": 1
+    }
+  ],
+  "recoveredBy": {
+    "workflowFixPR": 134,
+    "successfulDeployRun": 49129281267
+  },
+  "reason": "Both queued daily workflows were created before the optional Johto restore step existed. Deploy the latest published collection snapshot with the current validated workflow."
 }

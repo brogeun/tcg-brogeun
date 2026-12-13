@@ -48,12 +48,12 @@
     return sources;
   }
   function setImage(set,detail=false){
-    set=catalog?.sets.find(row=>row.code===set.code)||set;
     const source=imageSources(set)[0],description=source?`${set.name} · ${source.label}${source.name?' · '+source.name:''}`:`${set.name} · 이미지 미확인`;
     return `<span class="enc-set-image ${detail?'ci-panel-thumb enc-set-image-detail':''}" data-enc-image-code="${esc(set.code)}"><img ${source?`src="${esc(source.image)}"`:'hidden'} alt="${esc(description)}" loading="lazy" decoding="async" data-enc-source-index="0" ${source?.kind==='card-example'?'data-example':''} onerror="window.EnglishCatalog?.advanceSetImage(this)"><span class="enc-set-image-empty" ${source?'hidden':''}><strong>${esc(set.displayCode||set.code.replace(/^EN-/,''))}</strong><span>이미지 미확인</span></span><span class="enc-set-image-label" ${source?'':'hidden'}>${esc(source?.label||'')}</span></span>`;
   }
   function searchSetImage(row){
-    return '<span class="gs-thumb gs-en-set">'+setImage({code:row.setCode,name:row.name,image:row.thumbnailUrl})+'</span>';
+    const set=catalog?.sets.find(item=>item.code===row.setCode)||{code:row.setCode,name:row.name,image:row.thumbnailUrl};
+    return '<span class="gs-thumb gs-en-set">'+setImage(set)+'</span>';
   }
   function applySetImage(wrapper,set,index=0){
     const img=wrapper.querySelector('img'),empty=wrapper.querySelector('.enc-set-image-empty'),label=wrapper.querySelector('.enc-set-image-label');if(!img||!empty||!label)return;
@@ -232,7 +232,7 @@
       const rarityCards=await window.CardRarityFilters?.enrich(data.cards,{brand:'pokemon-en',setCode:code})||data.cards;
       if(!current()||!document.getElementById('anyModal')?.classList.contains('open')||!document.getElementById('encPanelTitle'))return;
       const reset=!keep||active?.code!==code;
-      active={...data,cards:rarityCards};
+      active={...data,image:set.image||data.image,cardExample:set.cardExample,cards:rarityCards};
       if (savedView) return restoreGrid(savedView);
       if(reset){cardPage=1;cardQuery='';cardRarities=[];cardScroll=0;}
       setModal();

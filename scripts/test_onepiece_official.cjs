@@ -68,3 +68,22 @@ test('registered local One Piece artwork reaches both the box grid and Japanese 
   assert.equal(byId.get('EB01-023_p2')?.image, '/images/onepiece/EB01-023_p2.png');
   assert.equal(byId.get('ST38-001')?.image, '/images/onepiece-official/ST38-001.webp');
 });
+
+// The official inventory build has both generated indexes and runs before publication.
+test('each corrected printing and its sibling keep distinct search and reverse box links', () => {
+  const registry = read('data/contained-printing-reviews.json');
+  const corrected = registry.links.filter(proof => proof.brand === 'onepiece' && proof.rejectedProductId);
+  assert.equal(corrected.length, 44);
+  const entries = new Map(search.cards.map(c => [c.boxCode + ':' + c.fullId, c]));
+  const boxes = read('data/card-to-box.json').cards;
+  for (const proof of corrected) {
+    const key = proof.boxCode + ':' + proof.fullId;
+    const correctedCard = entries.get(key);
+    const sibling = entries.get(proof.retainedPrinting);
+    assert.equal(correctedCard?.productId, proof.id, key);
+    assert.equal(sibling?.productId, proof.rejectedProductId, proof.retainedPrinting);
+    for (const entry of [correctedCard, sibling]) {
+      assert.ok(boxes[entry.productId]?.some(b => b.setCode === entry.boxCode && b.cardImage === entry.sourceImage), entry.fullId);
+    }
+  }
+});

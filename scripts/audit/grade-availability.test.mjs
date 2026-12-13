@@ -13,14 +13,15 @@ async function upstream(html, fallbackStatus = 200){
  globalThis.fetch=async url=>String(url).includes('/apparels/')?new Response(html,{status:200}):new Response('{"usedListings":[]}',{status:fallbackStatus,headers:{'Content-Type':'application/json'}});
  return (await api.onRequestGet({request:new Request('https://tcghub.kr/api/card-grades?id=12345')})).json();
 }
-function panel(live,{failure=false,history=[]}={}){
+function panel(live,{failure=false,history=[],source,onFetch=()=>{}}={}){
  const elements=new Map();
- for(const key of ['gradesGrid','gradesPanelHeader','detailMainPrice','detailOrigPrice','detailAddPortfolio'])
+ for(const key of ['gradesGrid','gradesPanelHeader','detailMainPrice','detailOrigPrice','detailAddPortfolio','histTitle'])
   elements.set(key+'-12345',{innerHTML:'',textContent:'',style:{},dataset:{},querySelectorAll:()=>[]});
  const context=vm.createContext({console,Date,Number,Math,document:{getElementById:id=>elements.get(id)},
   fmtKrw:(v,c)=>c+':'+v,fmtOrig:(v,c)=>c+':'+v,
-  loadCardsDetail:async()=>({cards:{'12345':{grades:{psa10:{lowest_ask:123456,currency:'JPY',active_count:3},raw:{lowest_ask:4000,currency:'JPY',active_count:4}}}}}),
+  loadCardsDetail:async()=>({cards:{'12345':{priceSource:source,grades:{psa10:{lowest_ask:123456,currency:'JPY',active_count:3},raw:{lowest_ask:4000,currency:'JPY',active_count:4}}}}}),
   fetch:async url=>{
+   onFetch(url);
    if(url.startsWith('/api/card-grades')){if(failure)throw new Error('offline');return {ok:true,json:async()=>live};}
    if(url.startsWith('/data/history/'))return {ok:true,json:async()=>({history})};
    return {ok:false};
@@ -90,4 +91,14 @@ test('a failed live request preserves the saved quote instead of declaring no li
  const elements=await panel(null,{failure:true});
  assert.equal(elements.get('detailMainPrice-12345').textContent,'JPY:123456');
  assert.ok(!elements.get('gradesGrid-12345').innerHTML.includes('현재 출품 없음'));
+});
+
+test('retired product retains its own history chart without promoting former asks or loading live grades',async()=>{
+ const requests=[];
+ const elements=await panel(null,{source:{status:'superseded',currentProductId:'915627'},onFetch:url=>requests.push(url),
+  history:[{date:'2026-09-25',psa10_price:88888}]});
+ assert.equal(elements.get('detailMainPrice-12345').textContent,'시세 조회 종료');
+ assert.equal(elements.get('histTitle-12345').textContent,'이전 상품의 거래 이력');
+ assert.match(elements.get('gradesGrid-12345').innerHTML,/snkrdunk\.com\/apparels\/915627/);
+ assert.deepEqual(requests,[]);
 });

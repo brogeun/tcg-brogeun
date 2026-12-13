@@ -8,7 +8,7 @@ import re
 import tempfile
 import unittest
 import urllib.error
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 import collect_snkrdunk_games as collector
@@ -321,6 +321,100 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual((result['gradeChecks'], result['gradeFailures'], result['status']),
                          (0, 1, 'checkpointed-partial'))
 
+
+    def test_reviewed_replacement_preserves_old_history_and_queries_each_active_id_once(self):
+        pair = json.loads(collector.REPLACEMENT_FILE.read_bytes())['pairs'][0]
+        former, current = pair['retired'], pair['current']
+        def product(entry):
+            item = listing(entry['id'], name=entry['name'], productNumber=entry['productNumber'])
+            return collector.normalize_product(item, 'union_arena', 'card', NOW, None)
+        old, new = product(former), product(current)
+        old.update(grades={'raw': {'lowest_ask': 850, 'currency': 'JPY'}}, gradeCheckedAt=NOW)
+        data_path = self.data / 'price-union_arena-card.json'
+        data_path.write_text(json.dumps({'products': [old, new]}))
+        (self.data/'cards-detail.json').write_text(json.dumps({'cards': {old['id']: {'grades': old['grades'], 'fetchedAt': NOW}}}))
+        history = self.data / 'snkrdunk-history' / (old['id'] + '.json')
+        history.parent.mkdir()
+        history.write_bytes(b'{"retained":"original history"}')
+        settings = args(self.data, skip_listing=True)
+        client = FakeClient(html=quote_html(cid=new['id']))
+        self.assertEqual(collector.run(settings, client), 0)
+        self.assertEqual(client.urls, [current['url']])
+        records = {row['id']: row for row in json.loads(data_path.read_bytes())['products']}
+        retired = records[old['id']]
+        self.assertEqual(retired['priceSource']['currentProductId'], new['id'])
+        self.assertEqual(retired['lastSourceQuote']['grades'], old['grades'])
+        self.assertEqual(retired['lastSourceQuote']['catalogAsk'], old['catalogAsk'])
+        self.assertEqual(retired['lastSourceQuote']['gradeCheckedAt'], NOW)
+        self.assertEqual((retired['gradeCheckedAt'], retired['grades'], retired['catalogAsk']['amount']), (None, {}, None))
+        self.assertEqual(records[new['id']]['grades']['raw']['lowest_ask'], 1000)
+        detail = json.loads((self.data/'cards-detail.json').read_bytes())['cards'][old['id']]
+        self.assertEqual((detail['gradeStatus'], detail['grades'], detail['lastSourceQuote']['grades']), ('superseded', {}, old['grades']))
+        self.assertEqual(history.read_bytes(), b'{"retained":"original history"}')
+        summary = json.loads((self.data/'snkrdunk-games.json').read_bytes())['collection']
+        self.assertEqual((summary['gradeSupersededProducts'], summary['gradeChecks'], summary['gradeAttempts']), (1, 1, 1))
+        # A newly verified active SKU rotates normally on future runs.
+        other = collector.normalize_product(listing(), 'union_arena', 'card', NOW, None)
+        records[other['id']] = other
+        data_path.write_text(json.dumps({'products': list(records.values())}))
+        another = FakeClient()
+        collector.run(settings, another)
+        self.assertEqual(another.urls, [other['url']])
+        again = next(row for row in json.loads(data_path.read_bytes())['products'] if row['id'] == old['id'])
+        self.assertEqual(again['lastSourceQuote'], retired['lastSourceQuote'])
+
+    def test_missing_or_mismatched_replacement_does_not_retire_another_printing(self):
+        pair = json.loads(collector.REPLACEMENT_FILE.read_bytes())['pairs'][0]
+        old = dict(pair['retired'], kind='card', brand='union_arena', gradeCheckedAt=NOW)
+        new = dict(pair['current'], kind='card', brand='union_arena')
+        for changes in (None, {'brand':'digimon'}, {'kind':'box'}, {'productNumber':'different'}, {'name':'Different parallel'}):
+            with self.subTest(changes=changes):
+                records = {old['id']: dict(old)}
+                if changes is not None:
+                    records[new['id']] = dict(new, **changes)
+                retired, _ = collector.reviewed_replacements(records)
+                self.assertFalse(retired)
+                self.assertEqual(records[old['id']], old)
+        records = {old['id']: dict(old, priceCheckedAt='2026-12-20T00:00:00Z'), new['id']: new}
+        self.assertFalse(collector.reviewed_replacements(records)[0])
+
+    def test_review_link_withdrawn_when_a_source_identity_changes(self):
+        pair = json.loads(collector.REPLACEMENT_FILE.read_bytes())['pairs'][0]
+        row = dict(pair['retired'], kind='card', brand='union_arena', grades={}, gradeCheckedAt=None,
+                   priceStatus='superseded', gradeStatus='superseded',
+                   priceSource={'status':'superseded','currentProductId':pair['current']['id']})
+        (self.data / 'price-union_arena-card.json').write_text(json.dumps({'products':[row]}))
+        detail = self.data / 'cards-detail.json'
+        detail.write_text(json.dumps({'cards':{row['id']: dict(row)}}))
+        collector.run(args(self.data, skip_listing=True), FakeClient(html=quote_html(cid=row['id'])))
+        saved = json.loads(detail.read_bytes())['cards'][row['id']]
+        self.assertEqual(saved['gradeStatus'], 'checked')
+        self.assertNotIn('currentProductId', saved['priceSource'])
+        self.assertEqual(saved['grades']['raw']['lowest_ask'],1000)
+
+    def test_missing_product_retries_after_a_bounded_cooldown_without_reporting_a_new_check(self):
+        row = collector.normalize_product(listing(), 'union_arena', 'card', NOW, None)
+        row.update(grades={'raw': {'lowest_ask': 100, 'currency':'JPY'}}, gradeCheckedAt=NOW)
+        path = self.data/'price-union_arena-card.json'
+        path.write_text(json.dumps({'products':[row]}))
+        settings = args(self.data, skip_listing=True)
+        collector.run(settings, FakeClient(failure=collector.CollectionError('Source HTTP 404')))
+        stored = json.loads(path.read_bytes())['products'][0]
+        self.assertEqual(collector.grade_retry_after(stored), datetime.fromisoformat(stored['gradeLastAttemptAt']) + timedelta(days=7))
+        client = FakeClient()
+        collector.run(settings, client)
+        self.assertEqual(client.urls, [])
+        summary = json.loads((self.data/'snkrdunk-games.json').read_bytes())['collection']
+        self.assertEqual((summary['gradeAttempts'], summary['gradeFailures'], summary['gradeDeferred404']), (0, 0, 1))
+        self.assertEqual(summary['status'], 'checkpointed-partial')
+        self.assertEqual((stored['grades'], stored['gradeCheckedAt']), (row['grades'], NOW))
+        stored['gradeLastAttemptAt'] = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+        path.write_text(json.dumps({'products':[stored]}))
+        collector.run(settings, client)
+        self.assertEqual(client.urls, [row['url']])
+        fresh = json.loads(path.read_bytes())['products'][0]
+        self.assertEqual(fresh['gradeStatus'], 'checked')
+        self.assertNotIn('gradeNextEligibleAt', fresh)
 
     def test_budget_checkpoints_without_redating_old_quotes(self):
         old=collector.normalize_product(listing(), 'union_arena', 'card', NOW, None)

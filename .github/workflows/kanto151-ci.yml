@@ -6,6 +6,8 @@ on:
       - 'games/kanto151/**'
       - 'scripts/test_kanto*.mjs'
       - 'scripts/build_kanto_runtime.mjs'
+      - 'scripts/johto-source/**'
+      - 'scripts/restore_johto_assets.py'
       - 'package.json'
       - 'package-lock.json'
       - 'functions/**/kanto151-save.js'
@@ -16,6 +18,8 @@ on:
       - 'games/kanto151/**'
       - 'scripts/test_kanto*.mjs'
       - 'scripts/build_kanto_runtime.mjs'
+      - 'scripts/johto-source/**'
+      - 'scripts/restore_johto_assets.py'
       - 'package.json'
       - 'package-lock.json'
       - 'functions/**/kanto151-save.js'
@@ -42,5 +46,9 @@ jobs:
           node-version: '22'
       - name: Install locked build dependencies
         run: npm ci --include=dev --no-audit --no-fund
+      - name: Restore verified optional Johto assets
+        run: python scripts/restore_johto_assets.py
+      - name: Verify the complete downloadable Johto pack
+        run: node games/kanto151/scripts/build-johto-pack.mjs --check
       - name: Verify gameplay, capture and save compatibility
         run: node --test scripts/test_kanto*.mjs games/kanto151/scripts/*.test.mjs

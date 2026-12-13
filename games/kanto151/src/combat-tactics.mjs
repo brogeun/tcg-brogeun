@@ -1,6 +1,7 @@
 // Wild encounter tactics reuse the normal cast, status and damage rules. These
 // plans only change an enemy's announced shape, spacing and recovery window.
 // They never alter player moves, capture rules, rewards or saved progression.
+import {psychicPlan} from './psychic-patterns.mjs';
 const BIRDS=new Set([16,17,18,21,22]);
 const RODENTS=new Set([19,20]);
 const DISTANCE_TYPES=new Set(['water','fire','electric','psychic','ice','ghost','dragon']);
@@ -14,19 +15,19 @@ export function wildAttackPlan(actor,base,{cycle=(actor?.attackCycle||0)+1}={}){
  if(!base?.engine||powerOf(base)<=0||actor?.faction==='player'||isElite(actor))return null;
  const id=idOf(actor),castTime=Math.max(.4,Number(base.engine.castTime)||0);
  if(actor.boss){
+  if(id===150)return psychicPlan(actor,base,cycle);
   // Retain ordinary attacks between signature windows. A boss' later phase is
   // distinguished by geometry, not by adding damage or an unavoidable status.
   const special=actor.hp<actor.maxHp*.5&&cycle%3===0;
   if(special){
    const patterns={
-    144:{template:'radial-aoe',range:8,radius:4.2,castTime:1.15,hint:'얼음 고리 · 원 밖으로 피하세요',hintEnglish:'Ice ring · leave the marked circle',interval:3.6,recovery:1},
-    145:{template:'beam',range:20,castTime:1.1,lockAim:true,hint:'직선 번개 · 옆으로 피하세요',hintEnglish:'Lightning beam · dodge sideways',interval:3.4,recovery:.9},
-    146:{template:'cone',range:12,castTime:1.05,hint:'불꽃 부채꼴 · 정면에서 벗어나세요',hintEnglish:'Flame cone · leave the front arc',interval:3.5,recovery:1},
-    150:{template:'ground-aoe',range:20,radius:4.3,castTime:1.25,hint:'초능력 폭발 · 표시된 원을 벗어나세요',hintEnglish:'Psychic blast · leave the marked circle',interval:3.8,recovery:1.1},
-    151:{template:cycle%2?'beam':'ground-aoe',range:18,radius:3.2,castTime:1.15,lockAim:true,hint:cycle%2?'빛의 경로 · 옆으로 피하세요':'빛의 원 · 표시 밖으로 피하세요',hintEnglish:cycle%2?'Light path · dodge sideways':'Light circle · leave the mark',interval:3.6,recovery:1},
+    144:{type:'ice',template:'radial-aoe',range:8,radius:4.2,castTime:1.15,hint:'얼음 고리 · 원 밖으로 피하세요',hintEnglish:'Ice ring · leave the marked circle',interval:3.6,recovery:1},
+    145:{type:'electric',template:'beam',range:20,castTime:1.1,lockAim:true,hint:'직선 번개 · 옆으로 피하세요',hintEnglish:'Lightning beam · dodge sideways',interval:3.4,recovery:.9},
+    146:{type:'fire',template:'cone',range:12,castTime:1.05,hint:'불꽃 부채꼴 · 옆으로 회피하세요',hintEnglish:'Flame cone · dodge sideways',interval:3.5,recovery:1},
+    151:{type:'psychic',template:cycle%2?'beam':'ground-aoe',range:18,radius:3.2,castTime:1.15,lockAim:true,hint:cycle%2?'빛의 경로 · 옆으로 피하세요':'빛의 원 · 표시 밖으로 피하세요',hintEnglish:cycle%2?'Light path · dodge sideways':'Light circle · leave the mark',interval:3.6,recovery:1},
    };
    const pattern=patterns[id];
-   if(pattern){const {hint,hintEnglish,interval,recovery,...engine}=pattern;return {move:cloneMove(base,engine,'signature'),hint,hintEnglish,interval,recovery};}
+   if(pattern){const {type,hint,hintEnglish,interval,recovery,...engine}=pattern;return {move:cloneMove({...base,type},{...engine,arenaWarning:true},'signature'),hint,hintEnglish,interval,recovery};}
   }
   return {move:cloneMove(base,{castTime:Math.max(.55,castTime)}),hint:'공격 준비 · 예고를 보고 피하세요',hintEnglish:'Attack windup · watch the warning',interval:2.9,recovery:.45};
  }

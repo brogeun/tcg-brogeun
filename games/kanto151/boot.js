@@ -32,6 +32,7 @@
   const byId = id => document.getElementById(id);
   const qaMode = new URLSearchParams(location.search).get('qa') === '1';
   const regions = {
+    harbor: ['물빛 선착장', 'Waterside Harbor'],
     verdant: ['푸른잎 탐험지', 'Verdant Expedition'], waterside: ['물빛 해안', 'Waterside Coast'],
     highlands: ['달오름 산맥', 'Moonrise Highlands'], caldera: ['잿불 분화구', 'Ember Caldera'], complex: ['폐허 연구단지', 'Ruined Research Complex'],
   };
@@ -75,7 +76,8 @@
   const continueButton = byId('continue'), newButton = byId('new-game');
   continueButton.classList.remove('hidden'); continueButton.disabled=!hasSave;
   continueButton.classList.toggle('start-primary',hasSave); continueButton.classList.toggle('start-secondary',!hasSave);
-  continueButton.textContent=copy('탐험 이어하기','Continue expedition');
+  continueButton.textContent=new URLSearchParams(location.search).get('resume')==='kanto'
+    ? copy('관동 기록 이어하기','Continue Kanto expedition') : copy('탐험 이어하기','Continue expedition');
   newButton.classList.toggle('start-primary',!hasSave); newButton.classList.toggle('start-secondary',hasSave);
   newButton.textContent=hasSave ? copy('새 탐험 시작','New expedition') : copy('파트너 고르기','Choose a partner');
   byId('hub-return')?.setAttribute('aria-label',copy('TCG HUB 홈으로 돌아가기','Return to TCG HUB'));
@@ -141,8 +143,15 @@
     accountShell?.remove(); document.removeEventListener('click',intentClick,true);
     byId('loading').classList.add('hidden'); byId('title').setAttribute('aria-busy','false');
     const intent=pending; pending=null;
-    if (intent?.type==='new') newButton.click();
-    else if (intent?.type==='continue') continueButton.click();
+    if (intent?.type==='new'||intent?.type==='continue') {
+      const button=intent.type==='new'?newButton:continueButton;
+      const account=runtime.game.accountSaveUI;
+      if (runtime.game.accountStartupBlocked && account?.startupCheck) {
+        account.startupCheck.then(()=>{
+          if (runtime.game.phase==='title' && !runtime.game.panel && !button.disabled) button.click();
+        });
+      } else button.click();
+    }
     else if (intent?.type==='panel') runtime.game.openPanel(intent.panel);
     else if (intent?.type==='account') runtime.game.accountSaveUI?.open();
   });

@@ -12,6 +12,7 @@ import {BASE_LAYOUT,BASE_LABELS,baseComposition,isBaseProp,containsBasePoint} fr
 import {buildBaseFacilities} from './base-facilities.mjs';
 import {buildVerdantVillage} from './verdant-village.mjs';
 import {buildVerdantLandscape,VERDANT_TREE_PROP} from './verdant-landscape.mjs';
+import {buildHarborScenery} from './harbor-world.mjs';
 import {terrainMaterial} from './terrain-material.mjs';
 import {buildLandscapeDressing} from './landscape-dressing.mjs';
 import {currentLocale,t,tx} from './i18n.mjs';
@@ -25,7 +26,7 @@ function detailedComposition(c){
 }
 const label=x=>x?.[currentLocale()]||x?.['en-US']||'';
 export function insidePolygon(x,z,points=[]){let inside=false;for(let i=0,j=points.length-1;i<points.length;j=i++){const a=points[i],b=points[j];if((a[1]>z)!==(b[1]>z)&&x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0])inside=!inside;}return inside;}
-export function waterAt(world,x,z){return world.composition?.waterBodies.find(b=>insidePolygon(x,z,b.polygon)&&!(b.holes||[]).some(h=>insidePolygon(x,z,h.polygon||h)))||null;}
+export function waterAt(world,x,z){if(world.bossArena)return null;return world.composition?.waterBodies.find(b=>insidePolygon(x,z,b.polygon)&&!(b.holes||[]).some(h=>insidePolygon(x,z,h.polygon||h)))||null;}
 function distanceToPath(x,z,path){let best=1e6;for(let i=1;i<path.points.length;i++){const a=path.points[i-1],b=path.points[i],dx=b[0]-a[0],dz=b[1]-a[1],f=Math.max(0,Math.min(1,((x-a[0])*dx+(z-a[1])*dz)/(dx*dx+dz*dz)));best=Math.min(best,Math.hypot(x-a[0]-dx*f,z-a[1]-dz*f));}return best;}
 export function pathAt(world,x,z){return world.composition?.paths.find(p=>distanceToPath(x,z,p)<p.width*.5);}
 export function regionHeight(world,x,z,walk=true){const c=world.composition;if(!c)return 0;let h=(Math.sin(x*.055)*Math.cos(z*.06)+Math.sin(z*.09)*.25)*c.terrain.baseAmplitude;
@@ -103,7 +104,7 @@ export async function buildRegion(world,biome,onProgress=()=>{}){
  for(const [i,l] of c.landmarks.entries()){const p=l.position,key=c.staged===false?l.id:`${biome.id}-landmark-${i}`,spot=base&&l.id==='verdant-camp'?BASE_LAYOUT.points.pickup:[[3,3],[-3,3],[3,-3],[-3,-3],[5,2],[-5,2],[0,5],[0,-5]].map(([dx,dz])=>[p.x+dx,p.z+dz]).find(([x,z])=>{const [cx,cz]=world.collision(x,z,.55);return Math.hypot(cx-x,cz-z)<.01&&!waterAt(world,x,z)&&Math.abs(world.height(x,z)-world.height(p.x,p.z))<1.5&&world.interactions.every(i=>Math.hypot(i.x-x,i.z-z)>=2);})||[p.x+3,p.z+3];marker('pickup',t('interaction.pickup'),...spot,{key});add('survival/chest',{x:spot[0],z:spot[1],height:.5,rotation:.5,pickupKey:key});}
  await preloadScenery(world,batches.values(),6,p=>onProgress(p*.45));
  let done=0;for(const batch of batches.values()){await placeComposedBatch(world,batch.path,batch.placements);onProgress(.45+(++done)/batches.size*.45);}
- addSetpieces(world,c);if(base){buildVerdantLandscape(world,c);world.sun?.color?.set(0xffdda5);world.hemi?.color?.set(0xe4ebd6);world.hemi?.groundColor?.set(0x283d30);}else{await buildLandscapeDressing(world,c);world.sun?.color?.set(0xffe3b5);world.hemi?.color?.set(0xe8ffe8);world.hemi?.groundColor?.set(0x40574b);}if(biome.id==='complex'){world.sun?.color?.set(0xffd69b);world.hemi?.color?.set(0xc6d7c1);world.hemi?.groundColor?.set(0x35432d);}bindShortcutObjects(world);world.addAtmosphere(()=>Math.random(),biome.id);world.cameraTarget.set(safe.x,1,safe.z);onProgress(1);return world;
+ addSetpieces(world,c);if(biome.id==='harbor')buildHarborScenery(world);if(base){buildVerdantLandscape(world,c);world.sun?.color?.set(0xffdda5);world.hemi?.color?.set(0xe4ebd6);world.hemi?.groundColor?.set(0x283d30);}else{await buildLandscapeDressing(world,c);world.sun?.color?.set(0xffe3b5);world.hemi?.color?.set(0xe8ffe8);world.hemi?.groundColor?.set(0x40574b);}if(biome.id==='complex'){world.sun?.color?.set(0xffd69b);world.hemi?.color?.set(0xc6d7c1);world.hemi?.groundColor?.set(0x35432d);}bindShortcutObjects(world);world.addAtmosphere(()=>Math.random(),biome.id);world.cameraTarget.set(safe.x,1,safe.z);onProgress(1);return world;
 }
 async function placeComposedBatch(world,path,placements){const template=await world.template(path),bounds=template.userData.bounds,size=bounds.getSize(new THREE.Vector3()),center=bounds.getCenter(new THREE.Vector3()),sources=[];template.traverse(m=>{if(m.isMesh)sources.push(m);});
  if(path.includes('wall'))for(const p of placements)if(p.collision){const scale=p.scale??(p.height||1)/Math.max(.05,size.y);world.colliders.push({prop:p,type:'obb',x:p.x,z:p.z,rotation:p.rotation||0,halfWidth:size.x*scale/2,halfDepth:size.z*scale/2,h:size.y*scale,r:Math.min(size.x,size.z)*scale*.5,cameraRadius:Math.max(size.x,size.z)*scale*.4});}

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><title>JOHTO · 바다 너머의 기록</title><link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./arrival.css"><link rel="stylesheet" href="./field-markers.css"><link rel="stylesheet" href="./first-steps.css"><link rel="stylesheet" href="./journey.css"><link rel="preload" href="../assets/fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="./ui-polish.css"><link rel="stylesheet" href="./time-thread.css">
+</head>
+<body>
+ <script type="importmap">{"imports":{"three":"../vendor/three.module.js"}}</script>
+ <link rel="stylesheet" href="./kanto-parity.css">
+ <link rel="stylesheet" href="./hud-parity.css">
+ <canvas id="scene" aria-label="성도지방 3D 탐험 공간"></canvas>
+ <div id="entry" class="entry"><div class="entry-card"><span class="eyebrow">KANTO 151 · NEXT CHAPTER</span><h1>바다 너머의 기록</h1><p>관동 선착장에서 성도 콘텐츠를 받고 출항할 수 있습니다.</p><a href="../?resume=kanto">관동 기록으로 돌아가기</a><p id="entry-error" role="status"></p></div></div>
+ <main id="workspace" hidden>
+  <section id="hud" class="hud-compact" aria-label="탐험 상태와 조작">
+   <header class="hud-top">
+    <div class="region-card"><a href="../?resume=kanto" class="eyebrow" title="관동 기록 이어하기" aria-label="관동 기록 이어하기">KANTO 151 · 성도</a><span id="region-kicker" class="eyebrow">FIELD NOTES / 01</span><h2 id="region-name">새벽물길 선착장</h2><span id="world-clock">09:00 · 맑음</span><p id="region-description"></p><small id="season-levels"></small></div>
+    <div class="expedition-status">
+     <button id="hud-details" type="button" aria-expanded="false" aria-label="상세 정보 펼치기">정보 ⌄</button>
+     <button id="hud-coins" class="hud-resource" type="button" data-hud-panel="bag" aria-label="보유금과 가방"><span>보유금</span><b id="coins-value">0</b></button>
+     <button id="hud-dex-card" class="hud-resource" type="button" data-hud-panel="dex" aria-label="성도 도감"><span>도감</span><b id="dex-count">0 <i>/ 100</i></b></button>
+     <button id="menu" type="button" data-panel="pause" title="탐험 메뉴 · Esc" aria-label="탐험 메뉴 열기" aria-expanded="false">Ⅱ</button>
+    </div>
+   </header>
+   <div id="survival-status" class="survival-status" role="group" aria-label="허기와 갈증">
+    <div class="survival-row"><span id="hunger-label">허기</span><div class="survival-track"><i id="hunger-fill"></i></div><b id="hunger-value">100</b></div>
+    <div class="survival-row"><span id="thirst-label">갈증</span><div class="survival-track"><i id="thirst-fill"></i></div><b id="thirst-value">100</b></div>
+    <button id="portable-supplies" type="button" data-hud-panel="bag" aria-label="휴대 식량과 물통 보기">물통 0 / 2 · 식량 0</button>
+   </div>
+   <div id="compass" class="compass" aria-label="현재 목표와 길 안내"><button id="hud-objective-toggle" type="button" aria-expanded="false" aria-controls="objective"><span id="hud-objective-summary">성도의 첫 발자국</span><span aria-hidden="true">⌄</span></button><section id="navigation-card" class="navigation-card" hidden aria-label="선택한 길 안내"><span aria-hidden="true" class="navigation-north"><i id="navigation-bearing">↑</i>N</span><div><strong id="navigation-name"></strong><small id="navigation-detail"></small></div><button id="navigation-clear" type="button" aria-label="선택한 길 안내 끄기">×</button></section></div>
+   <aside id="objective" class="objective story-card" aria-live="polite"><span id="story-kicker" class="eyebrow">새로운 지방, 새로운 기록</span><h2 id="story-title">성도의 첫 발자국</h2><p id="story-body"></p><small id="story-location"></small><div id="story-progress" class="story-progress"></div><ol id="first-steps" class="first-steps" aria-label="첫 선착장 둘러보기" hidden></ol><nav class="region-nav" aria-label="주변 길 안내"></nav><button id="arrival-review" type="button">출항 연출 보기</button><small class="development-note" title="탐험 기록을 이 기기에 보관합니다">이 기기에 자동 저장</small></aside>
+   <aside class="navigation-dock" aria-label="미니맵">
+    <section class="minimap-wrap is-collapsed"><div class="minimap-heading"><button id="minimap-toggle" type="button" aria-expanded="false" aria-controls="minimap"><strong id="minimap-title">주변 지도</strong><span class="minimap-chevron" aria-hidden="true">⌃</span></button></div><p id="minimap-region-name">새벽물길 선착장</p><canvas id="minimap" width="160" height="160" aria-label="현재 지역의 지형과 위치"></canvas><div class="minimap-footer"><button id="minimap-open" type="button" data-hud-panel="map"><span>성도 지도 펼치기</span><kbd>M</kbd></button></div></section><div id="field-camera-controls" aria-label="시점 거리"><span class="field-camera-label">시점 거리</span><button id="camera-near" type="button" aria-label="시점 가까이">−</button><button id="camera-far" type="button" aria-label="시점 멀리">＋</button><button id="camera-overview" type="button">지역 둘러보기</button></div>
+   </aside>
+   <section id="battle" class="target-hud" hidden aria-label="선택한 포켓몬"><span id="battle-kicker">야생 포켓몬</span><b id="battle-name"></b><p id="enemy-health-text" class="target-vitals"></p><div class="hp-track"><i id="battle-health"></i></div><p id="battle-status" class="target-state"></p><p id="guardian-cue" role="status" hidden></p><p id="battle-line" aria-live="polite"></p><details class="target-controls"><summary>교전 조작</summary><div class="target-controls-list"><button id="attack" type="button">일반 공격</button><button id="dodge" type="button">회피</button><button id="battle-bag" type="button">가방</button><button id="retreat" type="button">물러나기</button></div><small id="battle-detail"></small></details></section>
+   <footer class="hud-bottom">
+    <div class="partner-card"><button class="partner-portrait" type="button" data-hud-panel="party" aria-label="동료 포켓몬 · P"><img id="partner-portrait" alt="" hidden><span class="portrait-placeholder" aria-hidden="true">…</span><span id="partner-status" hidden></span></button><div class="partner-info"><div><b id="partner-name">함께 걷는 친구</b></div><div class="hp-track"><i id="partner-hp"></i></div><div class="partner-vitals"><span id="partner-level">LV 5</span><small id="partner-vitals">0 / 0</small></div><div class="exp-track"><i id="partner-exp"></i></div><small id="partner-info" hidden></small><span id="partner-health" hidden></span></div></div>
+    <div id="battle-skills" class="move-bar" aria-label="동료 포켓몬의 네 기술">
+     <button class="move" type="button" data-skill="0" data-move="0" disabled><span class="cooldown" aria-hidden="true"></span><kbd>1</kbd><em aria-hidden="true">◇</em><strong>기술 1</strong></button>
+     <button class="move" type="button" data-skill="1" data-move="1" disabled><span class="cooldown" aria-hidden="true"></span><kbd>2</kbd><em aria-hidden="true">◇</em><strong>기술 2</strong></button>
+     <button class="move" type="button" data-skill="2" data-move="2" disabled><span class="cooldown" aria-hidden="true"></span><kbd>3</kbd><em aria-hidden="true">◇</em><strong>기술 3</strong></button>
+     <button class="move" type="button" data-skill="3" data-move="3" disabled><span class="cooldown" aria-hidden="true"></span><kbd>4</kbd><em aria-hidden="true">◇</em><strong>기술 4</strong></button>
+    </div>
+    <button id="escape-action" class="escape-button" type="button" aria-label="밀쳐내기 · F" disabled><kbd>F</kbd><strong>밀쳐내기</strong><small></small></button>
+    <div class="ball-controls"><label class="ball-selector" for="ball-choice"><span class="sr-only">사용할 볼</span><select id="ball-choice" aria-label="사용할 볼"><option value="poke-ball">몬스터볼</option><option value="great-ball">슈퍼볼</option><option value="ultra-ball">하이퍼볼</option></select></label><button id="capture" class="ball-button" type="button" aria-label="볼 던지기 · R"><span class="ball-icon" aria-hidden="true"></span><b id="ball-count">0</b><small><kbd>R</kbd> <span id="ball-action-label">던지기</span></small></button></div>
+   </footer>
+   <nav class="quick-nav" aria-label="탐험 메뉴"><button type="button" data-hud-panel="party"><kbd>P</kbd> 동료</button><button type="button" data-hud-panel="bag"><kbd>B</kbd> 가방</button><button id="journal" type="button" data-hud-panel="dex"><kbd>J</kbd> 도감</button><button id="world-map" type="button" data-hud-panel="map"><kbd>M</kbd> 지도</button><span>WASD 이동 · Shift 달리기 · Space 회피 · Q 대상 · 드래그 시점</span></nav>
+   <div id="touch-controls"><div class="touch-pad" aria-label="이동"><button data-move="0,-1" aria-label="앞으로">↑</button><button data-move="-1,0" aria-label="왼쪽으로">←</button><button data-move="0,1" aria-label="뒤로">↓</button><button data-move="1,0" aria-label="오른쪽으로">→</button></div><button id="investigate" type="button" aria-keyshortcuts="E" disabled><b id="field-action">주변 조사</b><small id="field-target" class="interaction-place"></small></button><div class="touch-actions"><button id="target-lock" type="button" aria-label="공격 대상 바꾸기 · Q">대상</button><button id="touch-skills" type="button" aria-expanded="false" aria-controls="battle-skills">기술</button><button id="field-dodge" type="button" aria-label="회피 · Space">회피</button></div></div>
+   <div id="touch-stick" class="touch-stick hidden" aria-hidden="true"><i></i></div>
+   <div class="hud-legacy" hidden><button id="encounter" type="button">야생 기척 찾기</button><span id="needs-status"></span><span id="save-status">성도 개발 기록 · 로컬 보관</span></div>
+  </section>
+
+  <section id="cinematic" class="cinematic" hidden aria-live="polite"><span id="cinematic-kicker"></span><h2 id="cinematic-title"></h2><p id="cinematic-body"></p></section>
+  <section id="forest-echo" class="forest-echo" hidden aria-label="사당의 시간의 잔상">
+   <span class="eyebrow">THE SHRINE / 시간의 잔상</span><div aria-live="polite"><h2 id="forest-echo-title"></h2><p id="forest-echo-copy"></p></div>
+   <small>숲에 남은 기억을 살펴봅니다. 이야기 진행과 포획 기록은 그대로 유지됩니다.</small><button id="forest-echo-stop">잔상 끝내기 · Esc</button>
+  </section>
+  <button id="tower-return" class="tower-return" hidden>↗ 탑 밖으로</button>
+  <section id="hooh-memory" class="forest-echo" hidden aria-label="방울탑 깃털의 여운">
+   <span class="eyebrow">THE BELLS / 일곱 빛의 여운</span><div aria-live="polite"><h2 id="hooh-memory-title"></h2><p id="hooh-memory-copy"></p></div>
+   <small>깃털에 남은 날갯짓을 살펴봅니다. 이야기 진행과 포획 기록은 그대로 유지됩니다.</small><button id="hooh-memory-stop">잔상 끝내기 · Esc</button>
+  </section>
+  <button id="cave-return" class="tower-return" hidden>↗ 동굴 밖으로</button>
+    <button id="legend-return" class="tower-return" hidden>들어온 길로 돌아가기</button>
+  <section id="lugia-memory" class="forest-echo sea-memory" hidden aria-label="소용돌이섬 은빛 물결">
+   <span class="eyebrow">THE TIDE / 깊은 바다의 여운</span><div aria-live="polite"><h2 id="lugia-memory-title"></h2><p id="lugia-memory-copy"></p></div>
+   <small>물결에 남은 기척을 살펴봅니다. 이야기 진행과 포획 기록은 그대로 유지됩니다.</small><button id="lugia-memory-stop">잔상 끝내기 · Esc</button>
+  </section>
+  <button id="ice-return" class="tower-return" hidden>↙ 황토 호숫길로</button>
+  <button id="dragon-return" class="tower-return" hidden>↙ 검은먹 참배길로</button>
+  <section id="dragon-memory" class="forest-echo dragon-memory" hidden aria-label="용의굴 푸른 숨결">
+   <span class="eyebrow">DRAGON'S DEN / 푸른 숨결</span><div aria-live="polite"><h2 id="dragon-memory-title"></h2><p id="dragon-memory-copy"></p></div>
+   <small>고요한 물길의 기척을 살펴봅니다. 이야기 진행과 포획 기록은 그대로 유지됩니다.</small><button id="dragon-memory-stop">관찰 끝내기 · Esc</button>
+  </section>
+  <section id="red-memory" class="forest-echo lake-memory" hidden aria-label="분노의 호수 붉은 물결">
+   <span class="eyebrow">THE LAKE / 붉은 물결의 기척</span><div aria-live="polite"><h2 id="red-memory-title"></h2><p id="red-memory-copy"></p></div>
+   <small>물안개 사이의 기척을 살펴봅니다. 이야기 진행과 포획 기록은 그대로 유지됩니다.</small><button id="red-memory-stop">관찰 끝내기 · Esc</button>
+  </section>
+  <section id="arrival-cinematic" class="arrival-cinematic" hidden aria-label="성도 출항 연출">
+   <div class="arrival-top"><span id="arrival-counter">1 / 4</span><span>성도행 항로</span></div>
+   <div class="arrival-copy" aria-live="polite"><span id="arrival-kicker"></span><h2 id="arrival-title"></h2><p id="arrival-body"></p></div>
+   <button id="arrival-skip">항구로 건너뛰기</button>
+  </section>
+ </main>
+ <dialog id="drawer"><header><div><span class="eyebrow">JOHTO FIELD JOURNAL</span><h2 id="drawer-title">탐험 수첩</h2></div><button id="drawer-close" aria-label="닫기">✕</button></header><div id="drawer-body"></div></dialog>
+ <div id="toast" role="status" aria-live="polite" hidden></div>
+ <input id="import-kanto" type="file" accept="application/json,.json" hidden><input id="import-dev" type="file" accept="application/json,.json" hidden>
+ <aside id="pack-recovery" role="alert" hidden>
+  <p>성도 파일을 열 수 없습니다. 인터넷 연결을 확인하고 다시 시도하세요. 탐험 기록은 보관되어 있습니다.</p>
+  <button type="button" id="pack-retry">다시 시도</button> <a href="../">관동에서 파일 복구하기</a>
+ </aside>
+ <script>
+  if (new URLSearchParams(location.search).get('voyage') === '1') {
+   const recovery = document.getElementById('pack-recovery');
+   const showRecovery = () => { recovery.hidden = false; };
+   document.querySelector('#entry .entry-card > p').textContent = '성도 탐험 기록을 불러오는 중입니다.';
+   window.addEventListener('error', event => {
+    if (event.target?.id === 'johto-game') showRecovery();
+   }, true);
+   navigator.serviceWorker?.addEventListener('message', event => {
+    if (event.data?.type === 'JOHTO_PACK_RECOVERY_REQUIRED') showRecovery();
+   });
+   document.getElementById('pack-retry').onclick = () => location.reload();
+  }
+ </script>
+ <script type="module" id="johto-game" src="./src/entry.mjs"></script>
+<div class="legend-room-nav"><b id="legend-room-name"></b><button type="button" id="leave-legend">물러나기</button></div>
+</body></html>

@@ -1,4 +1,5 @@
 import {validateJourney} from './journey-state.mjs';
+import {isRuntimeRegion} from './side-regions.mjs';
 import {ensureSupplies,SUPPLY_RULES} from './supplies.mjs';
 import {survivalDrainScale,survivalDepletionScale} from './survival-rules.mjs';
 export {beginnerSurvivalRemaining} from './survival-rules.mjs';
@@ -49,10 +50,10 @@ export function parseSave(text){const s=JSON.parse(text);if(!s||typeof s!=='obje
  for(const [id,d] of Object.entries(out.dex))if(!Number.isInteger(Number(id))||+id<1||+id>151||!d||typeof d.caught!=='boolean')throw Error('Invalid Pokédex record.');
  for(const [key,n] of Object.entries(out.inventory))if(!Number.isFinite(n)||n<0)throw Error(`Invalid inventory: ${key}`);
  if(!Number.isFinite(out.survival.hunger)||out.survival.hunger<0||out.survival.hunger>100||!Number.isFinite(out.survival.thirst)||out.survival.thirst<0||out.survival.thirst>100||!Array.isArray(out.survival.drops)||out.survival.drops.length>24)throw Error('Invalid survival state.');
- const dropIds=new Set();for(const drop of out.survival.drops){if(!drop||typeof drop.id!=='string'||!/^[A-Za-z0-9_.-]{1,80}$/.test(drop.id)||dropIds.has(drop.id)||typeof drop.region!=='string'||!['verdant','waterside','highlands','caldera','complex'].includes(drop.region)||![drop.x,drop.z,drop.createdAt].every(Number.isFinite)||Math.abs(drop.x)>70||Math.abs(drop.z)>70||drop.createdAt<0)throw Error('Invalid food drop.');dropIds.add(drop.id);}
+ const dropIds=new Set();for(const drop of out.survival.drops){if(!drop||typeof drop.id!=='string'||!/^[A-Za-z0-9_.-]{1,80}$/.test(drop.id)||dropIds.has(drop.id)||typeof drop.region!=='string'||!isRuntimeRegion(drop.region)||![drop.x,drop.z,drop.createdAt].every(Number.isFinite)||Math.abs(drop.x)>70||Math.abs(drop.z)>70||drop.createdAt<0)throw Error('Invalid food drop.');dropIds.add(drop.id);}
  if(!Number.isFinite(out.coins)||out.coins<0||!Number.isFinite(out.playTime)||out.playTime<0||!Number.isFinite(out.worldTime)||out.worldTime<0||out.worldTime>=24)throw Error('Invalid progression state.');
  if(!Array.isArray(out.position)||out.position.length!==2||out.position.some(v=>!Number.isFinite(v)||Math.abs(v)>70))throw Error('Invalid saved position.');
- if(!['camp','grassland','forest','lake','coast','mountain','cave','wetland','powerplant','ruins','safari','volcano','frozen','laboratory','verdant','waterside','highlands','caldera','complex'].includes(out.region))throw Error('Invalid saved region.');
+ if(!['camp','grassland','forest','lake','coast','mountain','cave','wetland','powerplant','ruins','safari','volcano','frozen','laboratory'].includes(out.region)&&!isRuntimeRegion(out.region))throw Error('Invalid saved region.');
  if(!Number.isFinite(out.settings.volume)||out.settings.volume<0||out.settings.volume>1||!['auto','high','low'].includes(out.settings.quality))throw Error('Invalid settings.');
  if(typeof out.settings.motion!=='boolean'||!Number.isFinite(out.settings.camera)||out.settings.camera<.2||out.settings.camera>3)throw Error('Invalid camera settings.');
  if(!Array.isArray(out.bosses)||out.bosses.some(id=>![144,145,146,150,151].includes(id))||!Array.isArray(out.discovered)||out.discovered.some(id=>typeof id!=='string'))throw Error('Invalid exploration records.');

@@ -1,0 +1,10 @@
+.first-steps{list-style:none;display:flex;gap:5px;margin:12px 0 0;padding:0}
+.first-steps li{flex:1;min-width:0;padding:7px 3px;border:1px solid #b8d2c33b;border-radius:6px;text-align:center;color:#c6d9ce;font-size:10px;line-height:1.45}
+.first-steps li[data-current=true]{border-color:#b8ddc4;background:#b8ddc415;color:#eff3dc}
+.first-steps li[data-done=true]{border-color:#a1c8b25c;color:#bce1bb}
+.first-steps li[data-step=travel][data-current=true]{border-color:#82cce7;color:#b9e7f7}
+.first-steps span{display:block;font-size:9px;color:#aebfb5}
+.first-steps .step-status{display:block;font-size:9px;color:inherit}
+.story-card[data-first-steps=true] #story-progress{display:none}
+@media(max-width:760px){.story-card[data-first-steps=true]{width:220px;padding:11px 13px}.story-card[data-first-steps=true] h2{font-size:15px;line-height:1.4}.story-card[data-first-steps=true] p{font-size:10px;line-height:1.65}.story-card[data-first-steps=true] #story-location{font-size:9px;line-height:1.5}.first-steps{gap:4px;margin-top:8px}.first-steps li{padding:5px 2px;font-size:9px}.first-steps span{font-size:8px}}
+@media(max-height:700px) and (max-width:760px){.story-card[data-first-steps=true]{top:190px}.story-card[data-first-steps=true] #story-location{display:none}}

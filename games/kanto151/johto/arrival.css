@@ -1,0 +1,17 @@
+.topbar #arrival-review{margin-left:auto;font-size:12px;padding:10px 14px}
+.topbar #menu{margin-left:0}
+#season-levels{display:block;margin-top:9px;max-width:440px;font-size:11px;line-height:1.6;color:#e7dfb6;text-shadow:0 1px 6px #153332}
+.partner small{display:block;line-height:1.6;overflow-wrap:anywhere}
+.season-table{width:100%;border-collapse:collapse;font-size:12px;line-height:1.7}.season-table th,.season-table td{text-align:left;padding:10px 8px;border-bottom:1px solid #b7cec42e}.season-table th{font-weight:500;color:#efd59b}
+.arrival-cinematic{position:absolute;inset:0;color:#f4edda;background:linear-gradient(#112b36b3,transparent 18%,transparent 63%,#102b36e6);pointer-events:none}
+.arrival-cinematic:before,.arrival-cinematic:after{content:'';position:absolute;left:0;right:0;height:28px;background:#101f27e8}
+.arrival-cinematic:before{top:0}.arrival-cinematic:after{bottom:0}
+.arrival-top{position:absolute;top:46px;left:6%;right:6%;display:flex;gap:16px;justify-content:space-between;flex-wrap:wrap;font-size:11px;color:#e7d8ad;letter-spacing:.05em;text-shadow:0 1px 6px #102b36}
+.arrival-copy{position:absolute;bottom:13%;left:7%;right:7%;text-shadow:0 2px 12px #102b36}
+.arrival-copy>span{font-size:12px;letter-spacing:.13em;color:#ead6a9}
+.arrival-copy h2{font-family:serif;font-size:44px;font-weight:400;line-height:1.3;letter-spacing:.05em;margin:12px 0 13px}
+.arrival-copy p{font-size:14px;line-height:1.8;margin:0;max-width:680px}
+#arrival-skip{position:absolute;right:6%;bottom:44px;pointer-events:auto;background:#173d40ed;border-color:#c1d1c173;font-size:12px;min-height:44px}
+body[data-arrival=true] .topbar,body[data-arrival=true] .region-title,body[data-arrival=true] .story-card,body[data-arrival=true] .region-nav,body[data-arrival=true] .bottom-bar,body[data-arrival=true] .touch-pad,body[data-arrival=true] .controls,body[data-arrival=true] #cinematic,body[data-arrival=true] #toast{visibility:hidden;pointer-events:none}
+@media(max-width:760px){.topbar{gap:9px}.topbar .development{font-size:9px;max-width:74px;line-height:1.4;padding-left:9px}.topbar #arrival-review{font-size:11px;white-space:nowrap;padding:8px 10px;min-height:44px}.topbar #menu{min-height:44px}.region-title h1{font-size:28px}#season-levels{font-size:10px;max-width:280px;margin-top:7px;line-height:1.5}.region-title p{max-width:285px}.arrival-top{top:40px;font-size:10px;gap:6px}.arrival-copy{bottom:22%;left:7%;right:7%}.arrival-copy>span{font-size:11px}.arrival-copy h2{font-size:31px;margin:10px 0 12px}.arrival-copy p{font-size:12px;line-height:1.8}#arrival-skip{bottom:46px;font-size:11px}.arrival-cinematic:before,.arrival-cinematic:after{height:20px}}
+@media(max-width:360px){.topbar .development{display:none}.topbar a{font-size:10px}.region-title h1{font-size:25px}#season-levels{max-width:250px}.arrival-copy h2{font-size:28px}.arrival-top{max-width:260px}}

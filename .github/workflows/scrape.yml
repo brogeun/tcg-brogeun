@@ -311,6 +311,9 @@ jobs:
           python scripts/check_daily_freshness.py --output data/update-health.json
           python -c "import json; from pathlib import Path; d=json.loads(Path('data/update-health.json').read_text(encoding='utf-8')); assert d.get('status') in ('healthy','incomplete') and isinstance(d.get('datasets'),list); print('Deployment update-health JSON:', d['status'])"
 
+      - name: Restore verified optional Johto assets
+        working-directory: ${{ env.DEPLOY_SOURCE }}
+        run: python scripts/restore_johto_assets.py
       - name: Validate Kanto151 account saves and original Pokemon preservation
         working-directory: ${{ env.DEPLOY_SOURCE }}
         env:
@@ -334,6 +337,8 @@ jobs:
             [ -d "$d" ] && cp -r "$d" _deploy/ || true
           done
           KANTO_ESBUILD_MODULE="$GITHUB_WORKSPACE/node_modules/esbuild" node scripts/build_kanto_runtime.mjs --deploy-dir _deploy
+          node _deploy/games/kanto151/scripts/build-johto-pack.mjs --check --stage-html-sources
+          node _deploy/games/kanto151/scripts/build-johto-bundles.mjs
           # functions 배포 — admin + auth + portfolio (명시적 화이트리스트)
           mkdir -p _deploy/functions/api/auth
           mkdir -p _deploy/functions/api/portfolio/holding
@@ -419,7 +424,7 @@ jobs:
         working-directory: ${{ env.DEPLOY_SOURCE }}
         run: node scripts/test_ja_production_gate.cjs --bundle-dir _deploy
 
-      - name: Verify account save files and keep Johto development unpublished
+      - name: Verify account saves and the downloadable Johto pack
         working-directory: ${{ env.DEPLOY_SOURCE }}
         run: |
           test -s _deploy/games/kanto151/account-save.css
@@ -428,7 +433,8 @@ jobs:
           test -s _deploy/games/kanto151/src/account-save-ui.mjs
           test -s _deploy/functions/api/games/kanto151-save.js
           test -s _deploy/functions/_shared/kanto151-save.js
-          test ! -d _deploy/games/kanto151/johto
+          test -s _deploy/games/kanto151/johto-pack-sw.js
+          test -s _deploy/games/kanto151/src/johto-pack.mjs
 
       - name: Refuse a stale deployment snapshot
         working-directory: ${{ env.DEPLOY_SOURCE }}

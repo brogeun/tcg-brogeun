@@ -259,7 +259,9 @@ async function cacheFirst(req, cacheName, event) {
 // 메시지 핸들러 — 캐시 강제 비우기 (디버그용)
 self.addEventListener('message', event => {
   if (event.data?.type === 'CLEAR_CACHE') {
-    caches.keys().then(keys => keys.forEach(k => caches.delete(k)));
+    event.waitUntil(caches.keys().then(keys =>
+      Promise.all(keys.filter(key => key.startsWith('tcghub-')).map(key => caches.delete(key)))
+    ));
   }
 });
 

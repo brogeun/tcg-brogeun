@@ -9,7 +9,7 @@ import {statusVfxDescriptor} from './move-vfx-catalog-status.mjs';
 
 // Small generated alpha textures keep the original block models while giving
 // transient effects soft edges. DataTexture works in the browser and CPU tests.
-export function createEffectTextures(){return paintEffectTextures(THREE);}
+export function createEffectTextures(options){return paintEffectTextures(THREE,options);}
 
 export const IMPACT_TIERS={
  light:{pause:0,stagger:.12,knockback:.32,shake:.025,count:5,scale:.65,gain:.45},
@@ -37,11 +37,12 @@ export function hitReaction(target,profile,direction){
 export class CombatFeedback{
  constructor(game){this.game=game;this.world=game.world;this.game.motionPreference??=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');this.pause=0;this.slow=0;this.serial=0;this.events=[];this.visuals=[];
   this.geometries={'fire-glyph':new THREE.ShapeGeometry(fireBlastShape()),orb:new THREE.IcosahedronGeometry(1,0),shard:new THREE.OctahedronGeometry(1,0),line:new THREE.CylinderGeometry(1,1,1,5),ring:new THREE.TorusGeometry(1,.055,4,28),mark:new THREE.CircleGeometry(1,14),leaf:new THREE.PlaneGeometry(1,.45),star:new THREE.ShapeGeometry(starShape()),cross:new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(-.2,-1),new THREE.Vector2(.2,-1),new THREE.Vector2(.2,-.2),new THREE.Vector2(1,-.2),new THREE.Vector2(1,.2),new THREE.Vector2(.2,.2),new THREE.Vector2(.2,1),new THREE.Vector2(-.2,1),new THREE.Vector2(-.2,.2),new THREE.Vector2(-1,.2),new THREE.Vector2(-1,-.2),new THREE.Vector2(-.2,-.2)]))};
-  this.textures=createEffectTextures();for(const shape of Object.keys(this.textures)){this.geometries[shape]?.dispose();this.geometries[shape]=new THREE.PlaneGeometry(1,1);}this.geometries.rock.dispose();this.geometries.rock=new THREE.IcosahedronGeometry(1,0);this.geometries.ice.dispose();this.geometries.ice=new THREE.OctahedronGeometry(1,0).scale(.5,1,.5);this._beamSide=new THREE.Vector3();this._beamView=new THREE.Vector3();this._beamNormal=new THREE.Vector3();this._beamMatrix=new THREE.Matrix4();
-  this.group=new THREE.Group();this.world.scene.add(this.group);this.pool=Array.from({length:180},()=>{const m=new THREE.Mesh(this.geometries.orb,new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,toneMapped:false,side:THREE.DoubleSide}));this.configureEffectMaterial(m.material);m.visible=false;this.group.add(m);const particle={mesh:m,basicMaterial:m.material,litMaterial:null,life:0,max:1,velocity:new THREE.Vector3(),beamDirection:new THREE.Vector3(0,1,0),beam:false,billboard:false,angle:0,spin:0,gravity:0,grow:0};m.userData.feedbackParticle=particle;return particle;});
+  this.textures=createEffectTextures({deferred:true});for(const shape of Object.keys(this.textures)){this.geometries[shape]?.dispose();this.geometries[shape]=new THREE.PlaneGeometry(1,1);}this.geometries.rock.dispose();this.geometries.rock=new THREE.IcosahedronGeometry(1,0);this.geometries.ice.dispose();this.geometries.ice=new THREE.OctahedronGeometry(1,0).scale(.5,1,.5);this._beamSide=new THREE.Vector3();this._beamView=new THREE.Vector3();this._beamNormal=new THREE.Vector3();this._beamMatrix=new THREE.Matrix4();
+  this.group=new THREE.Group();this.world.scene.add(this.group);this.pool=[];this.disposed=false;
  }
+ createParticle(){const m=new THREE.Mesh(this.geometries.orb,new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,toneMapped:false,side:THREE.DoubleSide}));this.configureEffectMaterial(m.material);m.visible=false;this.group.add(m);const particle={mesh:m,basicMaterial:m.material,litMaterial:null,life:0,max:1,velocity:new THREE.Vector3(),beamDirection:new THREE.Vector3(0,1,0),beam:false,billboard:false,angle:0,spin:0,gravity:0,grow:0};m.userData.feedbackParticle=particle;this.pool.push(particle);return particle;}
  clear(){for(const p of this.pool){p.life=0;p.delay=0;p.motion=null;p.follow=null;p.mesh.visible=false;}for(const ghost of this.ghosts||[]){ghost.model.removeFromParent();for(const material of ghost.materials||[ghost.material])material.dispose();}this.ghosts=[];this.pause=0;this.slow=0;}
- dispose(){this.clear();this.group.removeFromParent();for(const p of this.pool){p.basicMaterial.dispose();p.litMaterial?.dispose();}for(const geometry of Object.values(this.geometries))geometry.dispose();for(const texture of Object.values(this.textures))texture.dispose();}
+ dispose(){if(this.disposed)return;this.disposed=true;this.clear();this.group.removeFromParent();for(const p of this.pool){p.basicMaterial.dispose();p.litMaterial?.dispose();}for(const geometry of Object.values(this.geometries))geometry.dispose();this.textures.dispose();}
  reducedMotion(){return this.game.save.settings.motion===false||this.game.motionPreference?.matches===true;}
  afterimage(actor,position,life=.5,{color=0xc7eaff,opacity=.24,delay=0,scale=1}={}){
   const cap=this.reducedMotion()?1:this.world.quality==='low'?2:4;this.ghosts??=[];if(this.ghosts.length>=cap||!actor?.model)return null;
@@ -88,7 +89,7 @@ export class CombatFeedback{
   return mesh;
  }
  emit(shape,pos,color,scale,life=.4,velocity=null,options={}){
-  const reduced=this.reducedMotion(),budget=reduced?64:this.world.quality==='low'?100:180,p=this.pool.slice(0,budget).find(p=>p.life<=0);if(!p)return null;
+  if(this.disposed)return null;const reduced=this.reducedMotion(),budget=reduced?64:this.world.quality==='low'?100:180,p=this.pool.slice(0,budget).find(p=>p.life<=0)||(this.pool.length<budget?this.createParticle():null);if(!p)return null;
   const lit=['rock','ice','line'].includes(shape);if(lit&&!p.litMaterial){p.litMaterial=new THREE.MeshStandardMaterial({transparent:true,depthWrite:false,roughness:.88,metalness:0,flatShading:true,side:THREE.DoubleSide});this.configureEffectMaterial(p.litMaterial);}p.mesh.material=lit?p.litMaterial:p.basicMaterial;if(lit){p.mesh.material.roughness=shape==='ice'?.18:.88;p.mesh.material.metalness=shape==='ice'?.08:0;p.mesh.material.emissive.setHex(shape==='ice'?0x5795bb:0x000000);p.mesh.material.emissiveIntensity=shape==='ice'?.12:0;}
   p.mesh.geometry=this.geometries[shape]||this.geometries.orb;p.mesh.position.copy(pos);p.mesh.rotation.set(0,0,0);p.mesh.scale.set(...(Array.isArray(scale)?scale:[scale,scale,scale]));p.mesh.material.color.set(color);p.motion=null;p.delay=0;p.shape=shape;p.baseScale=p.mesh.scale.clone();p.follow=options.follow===false?null:options.follow?.model||options.follow||this.emissionContext?.anchor||null;p.followAt=p.follow?.position?.clone();p.mesh.userData.effectSlug=this.emissionContext?.move?.slug;p.mesh.userData.effectStage=this.emissionContext?.stage;
   const coolFlame=['flame','plume'].includes(shape)&&p.mesh.material.color.b>p.mesh.material.color.r*1.2,texture=lit?null:this.textures[coolFlame?'spirit-flame':shape]||null;p.surfaceEligible=!!texture;if(texture)p.mesh.position.copy(this.surfacePosition(pos));if(!!p.mesh.material.map!==!!texture)p.mesh.material.needsUpdate=true;p.mesh.material.map=texture;p.mesh.material.alphaTest=texture?.003:0;p.beam=false;p.billboard=options.billboard??!!texture;p.angle=options.angle||0;if(p.billboard&&this.world.camera){p.mesh.quaternion.copy(this.world.camera.quaternion);p.mesh.rotateZ(p.angle);} 
@@ -154,6 +155,7 @@ export class CombatFeedback{
  }
  pan(actor){if(!this.game.player)return 0;const delta=actor.model.position.clone().sub(this.game.player.model.position),yaw=this.world.orbit.yaw;return clamp((delta.x*Math.cos(yaw)-delta.z*Math.sin(yaw))/18,-.8,.8);}
  update(dt){
+  if(this.disposed)return;this.textures.prepare();
   this.pause=Math.max(0,this.pause-dt);this.slow=Math.max(0,this.slow-dt);
   for(let i=(this.ghosts?.length||0)-1;i>=0;i--){const g=this.ghosts[i];if(g.delay>0){g.delay-=dt;continue;}g.life-=dt;g.model.visible=g.life>0;if(g.life<=0){g.model.removeFromParent();for(const material of g.materials||[g.material])material.dispose();this.ghosts.splice(i,1);}else for(const material of g.materials||[g.material]){material.opacity=g.opacity*Math.sin(Math.PI*clamp(g.life/g.max,0,1));material.alphaTest=(material.userData.cutoutThreshold||.06)*material.opacity;}}
   for(const p of this.pool){

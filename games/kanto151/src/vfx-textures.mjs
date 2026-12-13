@@ -56,11 +56,12 @@ function iconMask(shape,x,y){
  return 0;
 }
 export const EFFECT_TEXTURE_NAMES=Object.freeze(['glow','flame','spirit-flame','plume','smoke','mist','halo','streak','ribbon','water','ice','spark','slash','shockwave','feather','leaf','fang','fist','bolt','energy-orb','rock','root','star','kick','claw','bone','coin','egg','gift','petal','crack','tongue','shell','scale','heart','note','sleep-z','anger','eye','shield-face','hex','sword','sun','moon','lock','arrow','footprint','fire-glyph']);
-export function paintEffectTextures(THREE){
- const textures={};
- for(const shape of EFFECT_TEXTURE_NAMES){
-  const width=128,height=['flame','spirit-flame','plume','streak','ribbon','root'].includes(shape)?256:128,data=new Uint8Array(width*height*4);
-  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+function effectTexturePainter(THREE,shape){
+ const width=128,height=['flame','spirit-flame','plume','streak','ribbon','root'].includes(shape)?256:128;
+ let data=null,y=0,texture=null,disposed=false;
+ const paint=(rows=height)=>{
+  if(disposed)return;data??=new Uint8Array(width*height*4);const end=Math.min(height,y+rows);
+  for(;y<end;y++)for(let x=0;x<width;x++){
    const u=(x+.5)/width,v=(y+.5)/height,px=u*2-1,py=v*2-1,r=Math.hypot(px,py),n=noise(px,py),edge=clamp(1-r);
    let alpha=0,lum=1,rgb=[1,1,1];
    if(shape==='glow')alpha=Math.exp(-r*r*5.5)*smooth(0,.13,edge);
@@ -110,7 +111,39 @@ export function paintEffectTextures(THREE){
    }
    const k=(y*width+x)*4;data[k]=255*clamp(rgb[0]*lum);data[k+1]=255*clamp(rgb[1]*lum);data[k+2]=255*clamp(rgb[2]*lum);data[k+3]=Math.round(255*clamp(alpha));
   }
-  const texture=new THREE.DataTexture(data,width,height,THREE.RGBAFormat);texture.name='combat-'+shape;texture.magFilter=THREE.LinearFilter;texture.minFilter=THREE.LinearFilter;texture.generateMipmaps=false;texture.colorSpace=THREE.SRGBColorSpace;texture.needsUpdate=true;textures[shape]=texture;
- }
+ };
+ const finish=()=>{
+  if(disposed)return undefined;
+  if(!texture){texture=new THREE.DataTexture(data,width,height,THREE.RGBAFormat);texture.name='combat-'+shape;texture.magFilter=THREE.LinearFilter;texture.minFilter=THREE.LinearFilter;texture.generateMipmaps=false;texture.colorSpace=THREE.SRGBColorSpace;texture.needsUpdate=true;}
+  return texture;
+ };
+ return {get rows(){return y;},get complete(){return y===height;},get generated(){return !!texture;},read(){if(disposed)return undefined;paint();return finish();},step(){paint(2);if(y===height)finish();},dispose(){if(disposed)return;disposed=true;texture?.dispose();data=null;}};
+}
+
+/** Eager callers keep the original API. Runtime banks paint only requested masks
+ * until the first frame can prepare the rest in small, interruptible idle jobs. */
+export function paintEffectTextures(THREE,{deferred=false,schedule,cancel}={}){
+ const textures={},painters=EFFECT_TEXTURE_NAMES.map(shape=>effectTexturePainter(THREE,shape));
+ if(!deferred){EFFECT_TEXTURE_NAMES.forEach((shape,index)=>{textures[shape]=painters[index].read();});return textures;}
+ let disposed=false,started=false,pending=null,index=0;
+ const idle=typeof globalThis.requestIdleCallback==='function';
+ const request=schedule||(idle?callback=>globalThis.requestIdleCallback(callback,{timeout:100}):typeof window!=='undefined'?callback=>setTimeout(()=>callback({timeRemaining:()=>0}),0):null);
+ const abort=cancel||(idle?handle=>globalThis.cancelIdleCallback(handle):handle=>clearTimeout(handle));
+ const enqueue=()=>{if(!disposed&&pending===null&&index<painters.length&&request)pending=request(step);};
+ const step=deadline=>{
+  pending=null;if(disposed)return;const start=performance.now();
+  do{
+   while(index<painters.length&&painters[index].complete)index++;
+   if(index===painters.length)break;
+   painters[index].step();
+  }while(performance.now()-start<3&&(deadline?.timeRemaining?.()||0)>1);
+  enqueue();
+ };
+ EFFECT_TEXTURE_NAMES.forEach((shape,i)=>Object.defineProperty(textures,shape,{enumerable:true,get:()=>disposed?undefined:painters[i].read()}));
+ Object.defineProperties(textures,{
+  prepare:{value:()=>{if(!disposed&&!started){started=true;enqueue();}}},
+  stats:{value:()=>({total:painters.length,generated:painters.filter(p=>p.generated).length,paintedRows:painters.reduce((sum,p)=>sum+p.rows,0),pending:pending!==null,disposed})},
+  dispose:{value:()=>{if(disposed)return;disposed=true;if(pending!==null)abort(pending);pending=null;for(const painter of painters)painter.dispose();}}
+ });
  return textures;
 }

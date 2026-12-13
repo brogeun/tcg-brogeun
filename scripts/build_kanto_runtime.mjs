@@ -9,6 +9,7 @@ export const ESBUILD_VERSION = '0.28.2';
 const require = createRequire(import.meta.url);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const moduleTag = /<script\b(?=[^>]*\btype=["']module["'])(?=[^>]*\b(?:data-runtime-src|src)=["']\.\/src\/(?:main\.mjs|runtime-[a-f0-9]{20}\.mjs)["'])[^>]*><\/script>/gi;
+const johtoImports = new Set(['./johto-pack.mjs', './johto-voyage.mjs']);
 const inside = (root, filename) => {
   const relative = path.relative(root, filename);
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
@@ -38,6 +39,18 @@ export async function buildKantoRuntime({sourceRoot = process.cwd(), deployRoot,
     platform: 'browser',
     target: ['es2022'],
     alias: {three: path.join(gameRoot, 'vendor/three.module.js')},
+    // The harbor loads these modules on demand. Preserve their authored URL
+    // so the pack worker can serve their verified offline dependencies.
+    plugins: [{
+      name: 'defer-johto-download',
+      setup(build) {
+        build.onResolve({filter: /^\.\/johto-(?:pack|voyage)\.mjs$/}, args => {
+          if (args.kind === 'dynamic-import' && args.resolveDir === path.join(gameRoot, 'src')) {
+            return {path: args.path, external: true};
+          }
+        });
+      },
+    }],
     minify: true,
     keepNames: true,
     charset: 'utf8',
@@ -49,7 +62,13 @@ export async function buildKantoRuntime({sourceRoot = process.cwd(), deployRoot,
   });
   if (result.outputFiles.length !== 1) throw new Error('Expected one self-contained runtime module');
   const outputs = Object.values(result.metafile.outputs);
-  if (outputs.length !== 1 || outputs[0].imports.length) throw new Error('Bundled runtime contains unresolved module dependencies');
+  if (outputs.length !== 1 || outputs[0].imports.some(item =>
+    !item.external || item.kind !== 'dynamic-import' || !johtoImports.has(item.path))) {
+    throw new Error('Bundled runtime contains unresolved module dependencies');
+  }
+  if (Object.keys(result.metafile.inputs).some(name => name.startsWith('games/kanto151/johto/'))) {
+    throw new Error('The Kanto startup runtime includes optional Johto content');
+  }
   const inputs = [];
   for (const [filename, metadata] of Object.entries(result.metafile.inputs)) {
     const absolute = path.resolve(sourceRoot, filename);

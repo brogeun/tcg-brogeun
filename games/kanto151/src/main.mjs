@@ -6,12 +6,14 @@ import {UI} from './ui.mjs';
 import {newSave,loadSave} from './core.mjs';
 import {migrateFiveSave} from './save-migration.mjs';
 import {baseComposition} from './base-layout.mjs';
+import {withHarbor} from './harbor-runtime.mjs';
 import {AccountSaveUI} from './account-save-ui.mjs';
 import {startRuntime,readStartupData} from './startup.mjs';
 try{
  let [species,moves,biomes,chart,manifest,design,entities,messages,literals,speciesLocalized,regionsLocalized,compositions,movesLocalized]=await readStartupData(import.meta.url,['species','moves','biomes','type-chart','pokemon-manifest','game-design','locale-entities','locale-messages','locale-literals','species-localized','regions-localized','region-compositions','moves-localized']);
  const params=new URLSearchParams(location.search),qaMode=params.get('qa')==='1';
  compositions={...compositions,regions:Object.fromEntries(Object.entries(compositions.regions).map(([id,composition])=>[id,baseComposition(composition)]))};
+ ({biomes,compositions,regionsLocalized}=withHarbor({biomes,compositions,regionsLocalized}));
  configureLocale({entities,messages,literals},qaMode?'ko-KR':loadSave(globalThis.localStorage,raw=>migrateFiveSave(raw,compositions))?.settings.locale||'ko-KR');localizeData({species,moves,biomes,speciesLocalized,regionsLocalized,movesLocalized});
  const world=new World(document.querySelector('#world'));
  world.compositions=compositions;

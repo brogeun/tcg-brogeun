@@ -792,6 +792,8 @@ body:has(#title.startup:not(.hidden),#starter.startup:not(.hidden)):has(#modal-b
  #ball-stock-help{right:var(--edge-right);bottom:calc(var(--edge-bottom) + 112px);max-width:170px}
 }
 
+.johto-gate-card{margin-top:24px;padding:22px;border:1px solid #9cc5c544;border-radius:12px;background:linear-gradient(135deg,#1a424555,#29484b33)}.johto-gate-card h3{font-size:22px;margin:10px 0}.johto-gate-card p{line-height:1.8}.johto-gate-card small{display:block;margin:12px 0;color:#b9d6cd}.johto-gate-card button{display:block;width:100%;min-height:44px;padding:12px;cursor:pointer}.johto-gate-card button+button{margin-top:8px}.johto-gate-card button:disabled{opacity:.65;cursor:default}.johto-gate-card progress{width:100%;height:10px;margin:0 0 14px;accent-color:#9bd5c4}
+
 /* A flowing dock keeps map scale and camera distance in separate, named groups. */
 #hud{--navigation-width:192px}
 #hud.hud-compact .expedition-status{align-items:center;gap:6px}
@@ -962,3 +964,88 @@ body:has(#title.startup:not(.hidden),#starter.startup:not(.hidden)):has(#modal-b
 #startup-account-open{flex:none;min-width:116px;min-height:44px;padding:10px 16px;font-size:14px;background:transparent;color:#fff1de;border:1px solid #efc7b4;border-radius:5px}
 #startup-account-open:hover{background:#ae332c}
 #startup-account-status{flex:1;min-width:0;font-size:12px;line-height:1.6;color:#fff1de;text-align:left;word-break:keep-all;overflow-wrap:anywhere}
+
+
+/* The arena has a dedicated return button. Keep the field map and supply prompts out of the fight. */
+#hud.hud-compact.boss-combat :is(.navigation-dock,#compass,#objective,#context,#touch-interact,#tutorial-hint){display:none!important}
+#hud #touch-stick.is-running{border-color:#ffdf83;background:#65481966;box-shadow:0 0 0 4px #ffd36a42}
+#hud #touch-stick.is-running i{background:#ffdf83}
+#hud #touch-stick.is-running::after{content:'»';display:grid;place-items:center;position:absolute;inset:0;font-size:25px;line-height:1;font-weight:800;color:#ffe9b4;text-shadow:0 1px 4px #141d25}
+@media(max-width:700px),(pointer:coarse),(max-width:1000px) and (max-height:500px) and (orientation:landscape){
+ #hud.hud-compact.boss-combat #boss-hud:not(.hidden){
+  --boss-safe-top:max(8px,env(safe-area-inset-top));
+  top:calc(var(--boss-safe-top) + 49px);left:var(--edge-left);right:auto;transform:none;
+  display:flex;flex-direction:column;justify-content:center;gap:4px;height:auto;width:min(350px,calc(100vw - var(--edge-left) - var(--edge-right) - 84px));
+  max-height:none;max-width:none;margin:0;padding:6px 9px;overflow:visible;
+  background:rgba(12,35,43,.94);color:#fff;border:1px solid #a5d6c366;border-radius:10px;pointer-events:none
+ }
+ #hud.hud-compact.boss-combat #boss-name{order:0;display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:0 5px;font-size:13px;line-height:16px;font-weight:700;letter-spacing:0;margin:0}
+ #hud.hud-compact.boss-combat #boss-name::after{content:attr(data-vitals);font-size:11px;line-height:14px;font-weight:500;color:#cbdddb;font-variant-numeric:tabular-nums}
+ #hud.hud-compact.boss-combat #boss-hud .hp-track{order:1;height:5px;margin:0;background:#5d3845}
+ #hud.hud-compact.boss-combat #boss-title{order:2;font-size:12px;line-height:16px;letter-spacing:0;font-weight:600;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;color:#f3f4e3;font-variant-numeric:tabular-nums}
+ #hud.hud-compact.boss-combat #boss-hud.boss-warning{border-color:#ffca83bc}
+ #hud.hud-compact.boss-combat #boss-hud.boss-warning #boss-title{color:#ffda9b}
+ #hud.hud-compact.boss-combat #boss-hud.boss-opening{border-color:#8bdfc9}
+ #hud.hud-compact.boss-combat #boss-hud.boss-opening #boss-title{color:#9ff6d7}
+ #hud.hud-compact.boss-combat.hud-details-open #portable-supplies{top:124px}
+ #hud.hud-compact.boss-combat .quick-nav{right:auto;max-width:calc(100vw - var(--edge-left) - var(--edge-right))}
+ #hud.hud-compact.boss-combat .quick-nav button{min-height:42px}
+ #hud.hud-compact.boss-combat .move{grid-template-rows:14px minmax(0,1fr);gap:1px;padding:3px 5px}
+ #hud.hud-compact.boss-combat .move strong{margin-top:0}
+ #hud.hud-compact.boss-combat .move kbd{display:none}
+ #hud.hud-compact.boss-combat .move em{line-height:14px}
+ #hud.hud-compact.boss-combat .move strong span{line-height:13px}
+ body:has(#hud.boss-combat:not(.hidden)) #toast-stack{top:calc(max(8px,env(safe-area-inset-top)) + 130px);pointer-events:none}
+}
+@media(min-width:540px) and (max-width:700px),(min-width:540px) and (max-width:1000px) and (max-height:500px) and (orientation:landscape),(min-width:540px) and (pointer:coarse){
+ #hud.hud-compact.boss-combat #boss-hud:not(.hidden){
+  top:var(--boss-safe-top);left:calc((100vw + var(--edge-left) - var(--edge-right)) / 2);right:auto;transform:translateX(-50%);
+  width:min(335px,calc(100vw - var(--edge-left) - var(--edge-right) - 272px))
+ }
+ #hud.hud-compact.boss-combat.hud-details-open #portable-supplies{top:46px}
+ body:has(#hud.boss-combat:not(.hidden)) #toast-stack{top:calc(max(8px,env(safe-area-inset-top)) + 66px);left:var(--edge-left,8px);right:auto;transform:none;max-width:160px}
+}
+@media(max-width:700px) and (orientation:landscape) and (min-height:320px),(max-height:720px) and (orientation:portrait){
+ #hud.hud-compact.boss-combat .move-bar{flex-wrap:wrap;width:108px}
+}
+@media(max-height:365px) and (orientation:landscape){
+ #hud.hud-compact.boss-combat .move{height:48px;min-height:48px}
+ #hud.hud-compact.boss-combat #escape-button,#hud.hud-compact.boss-combat #throw-button{bottom:var(--edge-bottom)}
+ #hud.hud-compact.boss-combat #touch-controls{bottom:calc(var(--edge-bottom) + 53px)}
+ #hud.hud-compact.boss-combat .move-bar{bottom:calc(var(--edge-bottom) + 102px)}
+}
+
+body[data-boss-arena] #hud [data-panel="map"]{display:none!important}
+
+/* A ferry crosses the water only while the optional voyage is being prepared. */
+#panel:is([data-panel="johto"],[data-panel="johtoResume"]){max-width:600px}
+.johto-sailing-card{margin:0 auto;padding:16px 20px;max-width:540px;text-align:center;word-break:keep-all;overflow-wrap:anywhere}
+.johto-sailing-card h3{margin:0 0 8px;font-size:20px}
+.johto-sailing-card p{margin:10px 0;line-height:1.55}
+.johto-sailing-card progress:not([hidden]){display:block;margin:0 0 12px}
+.johto-sailing-card .primary{color:#112f38;background:#a5ead1;font-weight:800}
+.johto-sailing-card:is([data-johto-gate="installing"],[data-johto-gate="boarding"]) [data-johto-board]{display:none}
+.johto-crossing{display:none;position:relative;height:98px;padding:0 45px;margin:0 0 8px;border-radius:9px;overflow:hidden;background:radial-gradient(circle at 76% 29%,#ffe3a3 0 14px,transparent 15px),linear-gradient(#648cb5,#ffc194 56%,#308b99 56%,#195363)}
+.johto-sailing-card:is([data-johto-gate="installing"],[data-johto-gate="boarding"]) .johto-crossing{display:block}
+.johto-crossing::before{content:"";position:absolute;inset:63% 0 0;background:repeating-linear-gradient(155deg,#dbffff44 0 2px,transparent 2px 32px);mask-image:linear-gradient(#000,transparent)}
+.johto-crossing div{position:relative;top:56%;height:0}
+.johto-crossing svg{position:absolute;top:-33px;left:-37px;width:74px;height:40px}
+.johto-crossing span{position:absolute;bottom:5px;left:12px;font-size:13px;font-weight:700;color:#fff}
+.johto-crossing span+span{left:auto;right:12px}
+@media(prefers-reduced-motion:no-preference){
+ .johto-crossing div{transition:left .25s linear}
+ .johto-crossing svg{animation:johto-swell 1.8s ease-in-out infinite alternate}
+}
+@keyframes johto-swell{from{transform:translateY(-2px) rotate(-2deg)}to{transform:translateY(2px) rotate(2deg)}}
+@media(max-height:460px),(max-width:420px){
+ .johto-sailing-card{padding:9px 10px}
+ .johto-sailing-card h3{margin:0;font-size:16px}
+ .johto-sailing-card p{font-size:13px;margin:6px 0}
+ .johto-sailing-card button{padding:7px}
+}
+@media(max-height:460px){
+ .johto-sailing-card:is([data-johto-gate="installing"],[data-johto-gate="boarding"]) h3{display:none}
+ .johto-crossing{height:67px;margin:0}
+ .johto-crossing span{bottom:0;font-size:12px}
+ .johto-sailing-card progress:not([hidden]){margin-bottom:4px;height:7px}
+}

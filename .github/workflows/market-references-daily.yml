@@ -257,11 +257,13 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install the reviewed public listing reader
-        continue-on-error: true
         run: |
-          python -m pip install 'playwright==1.56.0'
-          if ! command -v google-chrome && ! command -v chromium; then
-            python -m playwright install --with-deps chromium
+          if python -m pip install 'playwright==1.56.0'; then
+            if ! command -v google-chrome && ! command -v chromium; then
+              python -m playwright install --with-deps chromium || echo '::warning::Chromium unavailable for reviewed listings'
+            fi
+          else
+            echo '::warning::Rendered listing checks unavailable; collecting the public HTML observations'
           fi
       - name: Refresh the bounded Mercari watchlist
         id: collect

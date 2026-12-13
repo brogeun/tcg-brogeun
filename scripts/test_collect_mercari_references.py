@@ -115,6 +115,24 @@ class ReviewedOriginalOfferTests(unittest.TestCase):
             self.assertEqual(row["target"]["officialId"], row["officialId"])
             self.assertEqual(row["target"]["grade"], "raw")
 
+    def test_exact_product_offer_and_source_quantity_work_on_international_page(self):
+        title = self.review["marketName"]
+        form = ('<section data-testid="item-feature-section"><a href="/en/search?attribute=1" '
+                'data-location="item_details:item_info:metadata_link"><span>種別: シングルカード 1枚</span></a></section>')
+        offer = {"@type": "Product", "productID": ITEM["itemId"], "name": title, "image": [self.review["marketImage"]],
+                 "offers": {"@type": "Offer", "priceCurrency": "JPY", "price": 399,
+                            "availability": "https://schema.org/SoldOut", "url": URL.replace("/item/", "/en/item/")}}
+        extra = f'<meta property="og:url" content="{URL}"><meta property="og:image" content="{self.review["marketImage"]}">'
+        def original(fields, html):
+            return page(title, "399", extra=extra + html + '<script type="application/ld+json">'
+                        + json.dumps(dict(offer, **fields)) + '</script>').replace("by メルカリ", "by Mercari")
+        row = self.collect(original({}, form))["verifiedQuotes"][0]
+        self.assertEqual(row["saleStatus"], "sold")
+        self.assertEqual(row["statusEvidence"], "item_scoped_public_offer")
+        for changes in ({"productID": "m00000000000"}, {"image": ["other"]}, {"name": "wrong"}, {"offers": {}}):
+            self.assertFalse(self.collect(original(changes, form))["verifiedQuotes"])
+        self.assertFalse(self.collect(original({}, form.replace('item-feature-section', 'recommendations')))["verifiedQuotes"])
+
     def test_reviewed_current_single_and_source_header_produce_displayed_ask_only(self):
         for label, status in (("購入手続きへ", "active"), ("売り切れました", "sold")):
             record = self.collect(self.html(label))
@@ -168,6 +186,16 @@ class RenderedListingEvidenceTests(unittest.TestCase):
             self.assertEqual((row["saleStatus"], row["identity"]["quantity"], row["price"]["amount"]), (status, 1, 399))
             self.assertFalse(row["valuationEligible"])
             self.assertIsNone(row["soldAt"])
+
+    def test_mercari_international_checkout_labels_keep_the_jpy_price(self):
+        from mercari_rendered import apply_rendered
+        for text, disabled, status in (("Buy now", False, "active"), ("Sold", True, "sold")):
+            row = {**self.row, "identity": dict(self.row["identity"])}
+            observation = {**self.observation, "url": URL.replace("/item/", "/en/item/"),
+                           "checkout": [{"text": text, "disabled": disabled}]}
+            self.assertEqual(apply_rendered(row, observation), "confirmed")
+            self.assertEqual(row["saleStatus"], status)
+            self.assertEqual(row["price"], {"amount": 399, "currency": "JPY"})
 
     def test_changed_foreign_or_ambiguous_details_cannot_confirm_offer(self):
         from mercari_rendered import apply_rendered

@@ -16,9 +16,10 @@ export async function readStartupData(base,names,{fetcher=globalThis.fetch,timeo
 }
 
 export async function startRuntime(game,ui,account){
- if(account)void account.init().catch(error=>console.error(error));
+ if(account)account.startupCheck=account.init().catch(error=>console.error(error));
  await game.intro();
  ui.ready();
+ account?.titleReady?.();
 }
 
 // Fetch independent scenery in bounded groups; scene placement remains ordered.

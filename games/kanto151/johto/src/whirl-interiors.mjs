@@ -1,0 +1,14 @@
+// Transient cave geography. Room names and local coordinates never enter a save.
+export const WHIRL_INTERIORS=Object.freeze({
+ cave:Object.freeze({id:'cave',name:'소용돌이섬 · 세 울림의 암굴',bounds:{minX:-22,maxX:22,minZ:-24,maxZ:24},spawn:{x:0,z:19},exit:{x:0,z:21},solids:[{x:-17,z:-14,radius:.8},{x:17,z:-13,radius:.8},{x:-17,z:14,radius:.65},{x:17,z:14,radius:.65},{x:-12,z:-19,radius:1},{x:12,z:-19,radius:1}],points:[{id:'cave-exit',x:0,z:21,kind:'cave-exit',action:'바닷바람 부는 섬 밖으로'},{id:'cave-deeper',x:0,z:-18,kind:'cave-deeper',action:'폭포 너머 은빛 성역으로'},{id:'cave-west-bell',x:-16,z:3,kind:'cave-inscription',action:'서쪽 공명종 살펴보기',bell:'west-bell'},{id:'cave-east-bell',x:16,z:1,kind:'cave-inscription',action:'동쪽 공명종 살펴보기',bell:'east-bell'},{id:'cave-depth-bell',x:0,z:-13,kind:'cave-inscription',action:'깊은 곳의 공명종 살펴보기',bell:'depth-bell'}]}),
+ sanctum:Object.freeze({id:'sanctum',name:'소용돌이섬 · 은빛 날개의 성역',bounds:{minX:-20,maxX:20,minZ:-23,maxZ:20},spawn:{x:0,z:14},solids:[{x:-16,z:-17,radius:.8},{x:16,z:-17,radius:.8},{x:-16,z:12,radius:.8},{x:16,z:12,radius:.8}],points:[{id:'cave-return',x:0,z:14,kind:'cave-return',action:'세 울림의 암굴로 돌아가기'},{id:'lugia-memory',x:0,z:-2.2,kind:'lugia-memory',action:'은빛 날개의 잔상 관찰'}]}),
+});
+export function whirlInteriorWaterAt(space,x,z,r=0){
+ if(space==='cave')return (x/(9.5+r))**2+((z-2)/(10.5+r))**2<1&&Math.abs(z)>1.6-r;
+ if(space==='sanctum'){const pool=(x/(13+r))**2+((z+5)/(12+r))**2<1,island=Math.hypot(x,z+6)<4.8-r,causeway=Math.abs(x)<1.9-r&&z>-6;return pool&&!island&&!causeway;}
+ return false;
+}
+export function interiorHeightAt(space,x,z){if(space==='sanctum'&&Math.hypot(x,z+6)<4.8)return .36;return .12;}
+export function isWhirlInteriorWalkable(space,x,z,r=.5){const room=WHIRL_INTERIORS[space];return !!room&&Number.isFinite(x)&&Number.isFinite(z)&&x>=room.bounds.minX+r&&x<=room.bounds.maxX-r&&z>=room.bounds.minZ+r&&z<=room.bounds.maxZ-r&&!whirlInteriorWaterAt(space,x,z,r)&&room.solids.every(s=>Math.hypot(x-s.x,z-s.z)>=s.radius+r);}
+export function safeWhirlInteriorPosition(space,x,z){const room=WHIRL_INTERIORS[space];if(!room)return null;if(!Number.isFinite(x)||!Number.isFinite(z))return {...room.spawn};if(isWhirlInteriorWalkable(space,x,z))return{x,z};for(let r=.4;r<60;r+=.4)for(let k=0;k<32;k++){const a=k*Math.PI/16,q={x:x+Math.cos(a)*r,z:z+Math.sin(a)*r};if(isWhirlInteriorWalkable(space,q.x,q.z))return q;}return{...room.spawn};}
+export function moveInWhirlInterior(space,from,to){const dx=to.x-from.x,dz=to.z-from.z,n=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.22));let p={x:from.x,z:from.z};for(let k=0;k<n;k++){const q={x:p.x+dx/n,z:p.z+dz/n};if(isWhirlInteriorWalkable(space,q.x,q.z))p=q;else if(isWhirlInteriorWalkable(space,q.x,p.z))p={x:q.x,z:p.z};else if(isWhirlInteriorWalkable(space,p.x,q.z))p={x:p.x,z:q.z};}return p;}

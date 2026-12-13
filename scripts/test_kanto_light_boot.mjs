@@ -9,7 +9,7 @@ const saved=(extra={})=>JSON.stringify({version:3,starter:1,collection:[{uid:'on
 
 // Execute the real classic boot script. The DOM provides only rendering/events;
 // game modules, network, frame loops, GPU and persistent writes are forbidden.
-function fixture({records=new Map(),qa=false,storageDenied=false}={}){
+function fixture({records=new Map(),qa=false,storageDenied=false,search=''}={}){
  const nodes=new Map(),listeners=new Map(),windowListeners=new Map(),timers=[],scripts=[],reads=[],writes=[],calls=[];
  let storageAccess=0,reloads=0,forbidden=0;
  const document={documentElement:{lang:'ko-KR'}};
@@ -39,7 +39,7 @@ function fixture({records=new Map(),qa=false,storageDenied=false}={}){
  };
  document.addEventListener=(name,handler)=>{if(!listeners.has(name))listeners.set(name,[]);listeners.get(name).push(handler);};
  document.removeEventListener=(name,handler)=>listeners.set(name,(listeners.get(name)||[]).filter(f=>f!==handler));
- const location={search:qa?'?qa=1':'',reload(){reloads++;}};
+ const location={search:qa?'?qa=1':search,reload(){reloads++;}};
  const window={location,addEventListener(name,handler,options){if(!windowListeners.has(name))windowListeners.set(name,[]);windowListeners.get(name).push({handler,once:options?.once});}};
  function emit(name,event={}){for(const l of [...windowListeners.get(name)||[]]){l.handler(event);if(l.once)windowListeners.set(name,windowListeners.get(name).filter(x=>x!==l));}}
  function fireClick(target){const event={target,stopped:false,preventDefault(){this.prevented=true;},stopImmediatePropagation(){this.stopped=true;}};for(const f of [...listeners.get('click')||[]]){f(event);if(event.stopped)break;}if(!event.stopped)target.onclick?.(event);return event;}
@@ -48,10 +48,10 @@ function fixture({records=new Map(),qa=false,storageDenied=false}={}){
  const scope={window,document,location,URLSearchParams,console,fetch:forbid,requestAnimationFrame:forbid,WebGLRenderingContext:forbid,AudioContext:forbid,setTimeout(handler,delay){const t={handler,delay,active:true};timers.push(t);return t;},clearTimeout(timer){if(timer)timer.active=false;}};
  Object.defineProperty(scope,'localStorage',{get(){storageAccess++;if(storageDenied)throw Error('storage unavailable');return storage;}});
  vm.runInNewContext(source,scope,{filename:'boot.js'});
- const ready=()=>{
+ const ready=(gameOverrides={})=>{
   document.querySelectorAll('#title button').forEach(b=>b.disabled=false);
   nodes.get('new-game').onclick=()=>calls.push('new');nodes.get('continue').onclick=()=>calls.push('continue');
-  window.kanto151={game:{openPanel:panel=>calls.push(panel),accountSaveUI:{open:()=>calls.push('account')}}};emit('kanto151-ready');
+  window.kanto151={game:{openPanel:panel=>calls.push(panel),accountSaveUI:{open:()=>calls.push('account')},...gameOverrides}};emit('kanto151-ready');
  };
  return {nodes,window,document,timers,scripts,reads,writes,calls,emit,fireClick,ready,records,message,get storageAccess(){return storageAccess;},get reloads(){return reloads;},get forbidden(){return forbidden;}};
 }
@@ -110,4 +110,36 @@ test('unrelated extension errors do not interrupt a requested runtime load',()=>
 
 test('startup and HUD reference installed fonts while the existing font asset is retained',()=>{
  const css=readFileSync(new URL('../games/kanto151/style.css',import.meta.url),'utf8');assert.doesNotMatch(css,/@font-face|PretendardVariable\.woff2|font-family:[^;}]*Kanto Startup/);assert.match(css,/\.startup[^\n]*font-family:"Malgun Gothic"/);assert.match(css,/#hud[^\n]*font-family:"Apple SD Gothic Neo"/);assert(source.length<20000);
+});
+
+for (const [id, expected] of [['new-game','new'],['continue','continue']]) {
+ test('account restore settles before replaying the first '+id+' action',async()=>{
+  let settle;
+  const startupCheck=new Promise(resolve=>{settle=resolve;});
+  const f=fixture({records:new Map([[keys[0],saved()]])});
+  f.fireClick(f.nodes.get(id));
+  f.ready({phase:'title',accountStartupBlocked:true,accountSaveUI:{startupCheck}});
+  assert.deepEqual(f.calls,[]);
+  settle();
+  await new Promise(setImmediate);
+  assert.deepEqual(f.calls,[expected]);
+ });
+}
+test('an account lookup finishing after another panel opens preserves that panel',async()=>{
+ let settle;
+ const startupCheck=new Promise(resolve=>{settle=resolve;});
+ const f=fixture();
+ f.fireClick(f.nodes.get('new-game'));
+ f.ready({phase:'title',accountStartupBlocked:true,accountSaveUI:{startupCheck}});
+ f.window.kanto151.game.panel='settings';
+ settle();
+ await new Promise(setImmediate);
+ assert.deepEqual(f.calls,[]);
+});
+
+test('returning from Johto previews the harbor and Kanto save without starting the runtime',()=>{
+ const f=fixture({search:'?resume=kanto',records:new Map([[keys[0],saved({region:'harbor'})]])});
+ assert.equal(f.nodes.get('start-region').textContent,'물빛 선착장');
+ assert.equal(f.nodes.get('continue').textContent,'관동 기록 이어하기');
+ assert.equal(f.scripts.length,0);
 });

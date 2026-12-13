@@ -60,7 +60,7 @@ test('source data, save modules, and original HTML remain byte-identical', async
   }
   const html = await readFile(path.join(deployRoot, 'games/kanto151/index.html'), 'utf8');
   assert.equal(html.replace(report.entry, './src/main.mjs'), htmlBefore.toString('utf8'));
-  assert(html.includes('./boot.js?v=20261112-light-start-r1'), 'light title and watchdog remain outside the heavy module graph');
+  assert.match(html, /<script\b[^>]*\bsrc=["']\.\/boot\.js\?v=[a-zA-Z0-9_-]+["'][^>]*><\/script>/, 'light title and watchdog remain outside the heavy module graph');
   assert(html.includes('type="importmap"'), 'unbundled original source retains its import map fallback');
 });
 
@@ -119,4 +119,12 @@ test('a future vendor import.meta URL cannot silently acquire a different asset 
   await writeFile(path.join(target, 'games/kanto151/index.html'), html);
   await assert.rejects(buildKantoRuntime({sourceRoot: fixture, deployRoot: target}), /import.meta.url asset base/);
   assert.equal(await readFile(path.join(target, 'games/kanto151/index.html'), 'utf8'), html);
+});
+
+test('the harbor loads the optional Johto installer and voyage through their original URLs', async () => {
+  const code = await readFile(path.join(deployRoot, 'games/kanto151', report.entry), 'utf8');
+  assert.match(code, /import\(["']\.\/johto-pack\.mjs["']\)/);
+  assert.match(code, /import\(["']\.\/johto-voyage\.mjs["']\)/);
+  assert(!report.inputs.some(file => file.path.startsWith('games/kanto151/johto/')));
+  assert(!report.inputs.some(file => /\/src\/johto-(?:pack|voyage)\.mjs$/.test(file.path)));
 });

@@ -62,7 +62,7 @@ export async function applyImportedSave(game,input){
   if(!newKey)throw Error('새 복귀 기록을 준비하지 못했어요. 다시 시도해 주세요.');
   makeInitialCheckpoint({save:candidate,compositions:game.compositions,byId:game.byId,biomeById:game.biomeById});
   game.syncPlayer?.();
-  if(game.player){const p=game.fieldAction?.start||game.player.model.position;game.save.position=[p.x,p.z];}
+  if(game.player){const p=game.world?.bossArena?.home||game.fieldAction?.start||game.player.model.position;game.save.position=[p.x,p.z];}
   before={save:game.save,snapshot:structuredClone(game.save),checkpoint:game.checkpoint,phase:game.phase,starterId:game.starterId,
    activeMoves:game.activeMoves,cooldowns:game.cooldowns?[...game.cooldowns]:game.cooldowns,basicCooldown:game.basicCooldown,spawnIndex:game.spawnIndex,autosave:game.autosave,
    expedition:game.expedition?{timer:game.expedition.timer,previousWeather:game.expedition.previousWeather,selectedLandmark:game.expedition.selectedLandmark}:null};

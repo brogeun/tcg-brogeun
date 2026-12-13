@@ -59,7 +59,7 @@ export class StartScreen {
   $('#start-heading').textContent=t(has?'start.saved':'start.first');
   $('#start-description').textContent=t(has?'start.savedDescription':'start.firstDescription');
   $('#new-game').classList.toggle('start-primary',!has);$('#new-game').classList.toggle('start-secondary',has);
-  $('#new-game').textContent=t(has?'start.new':'start.begin');$('#continue').textContent=t('start.continue');
+  $('#new-game').textContent=t(has?'start.new':'start.begin');$('#continue').textContent=t(new URLSearchParams(globalThis.location?.search).get('resume')==='kanto'?'start.continueKanto':'start.continue');
   $('#start-region').textContent=this.game.biomeById.get(this.titleSave.region)?.name||'';
   $('#title-count').replaceChildren(document.createTextNode(number(caughtCount(this.titleSave))+' '));
   const small=document.createElement('small');small.textContent='/ 151';$('#title-count').append(small);
@@ -132,14 +132,24 @@ export class StartScreen {
   try{await this.game.chooseStarter(this.selected);}catch(error){this.game.fail(error);}
   finally{this.setBusy(false);}
  }
- async continue() {
+ async continue(region) {
   if(this.busy||this.game.phase!=='title'||this.game.panel)return;
+  if(this.game.accountStartupBlocked)return;
   if(!this.game.save.starter){
    if(this.ui.accountSave)this.ui.accountSave.open();else this.game.openPanel('settings');
    return;
   }
   this.setBusy(true);
-  try{await this.game.continueGame();}catch(error){this.game.fail(error);}
+  try{
+   const route = new URL(location.href);
+   if(region==='kanto' && route.searchParams.get('resume')!=='kanto'){
+    route.searchParams.set('resume','kanto');
+    history.replaceState(history.state,'',route);
+   }
+   if(route.searchParams.get('resume')!=='kanto' && await this.ui.expansionGate?.canResumeJohto(this.game)){
+    if(this.game.phase==='title'&&!this.game.panel&&!this.game.accountStartupBlocked)this.game.openPanel('johtoResume');
+   }else if(this.game.phase==='title'&&!this.game.panel)await this.game.continueGame();
+  }catch(error){this.game.fail(error);}
   finally{this.setBusy(false);}
  }
 }

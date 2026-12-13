@@ -117,6 +117,52 @@ class ChineseDailyTests(unittest.TestCase):
         self.assertTrue(result['published'])
         self.assertEqual(result['historicalBackfillPending'], 'tail timed out')
 
+    def test_seed_uses_disjoint_days_and_keeps_original_evidence_for_a_conflicting_day(self):
+        facts = {'sourceId': 'card', 'sourceSetCode': 'A', 'number': '1', 'variant': 'normal',
+                 'name': 'test', 'refs': [{'setCode': 'CN-A'}]}
+        catalog = mock.Mock(cards={'card': facts}, boxes={})
+        old = copy.deepcopy(self.previous)
+        old_point = {'date': '2026-10-01', 'auctionCount': 2, 'priceMinor': 100, 'sourceUrl': 'old'}
+        old['cards'] = {'card': {**facts, 'grades': {'raw': {**old_point, 'history': [old_point],
+                                                            'totalAuctionCount': 2}}}}
+        market = copy.deepcopy(old)
+        market.update(coverage={}, sets={'CN-A': {'pricedCards': 1, 'pricedBoxFormats': 0}})
+        overlap = {**old_point, 'priceMinor': 300, 'auctionCount': 3, 'sourceUrl': 'different',
+                   'observedAt': '2026-12-12T02:00:00+00:00'}
+        new_day = {**old_point, 'date': '2026-12-11', 'auctionCount': 1,
+                   'observedAt': '2026-12-12T01:00:00+00:00'}
+        market['cards']['card']['grades']['raw']['history'] = [overlap, new_day]
+        daily.retain_seed_history(old, market, catalog)
+        daily.ensure_preserved(old, market)
+        self.assertEqual(market['cards']['card']['grades']['raw']['history'], [old_point, new_day])
+        self.assertEqual(market['coverage']['auctions'], 3)
+        self.assertEqual(market['observedAt'], new_day['observedAt'])
+
+    def test_last_slice_publishes_only_verified_prices_and_reports_pending_details(self):
+        updated = copy.deepcopy(self.previous)
+        updated['coverage'] = {'queriesPending': 0}
+        report = {'queriesPending': 0, 'listingDetailsPending': 5, 'publicAttributesRequired': True}
+        daily.promote(self.root, self.root/'archive', self.root/'reports',
+                      build=lambda *args: (updated, report), allow_pending_details=True)
+        saved = daily.base.read_json(self.root/'data/chinese-market.json')
+        self.assertEqual(saved['cards'], self.previous['cards'])
+        self.assertEqual(saved['coverage']['listingDetailsPending'], 5)
+        report['publicAttributesRequired'] = False
+        with self.assertRaises(ValueError):
+            daily.promote(self.root, self.root/'archive', self.root/'reports',
+                          build=lambda *args: (updated, report), allow_pending_details=True)
+        with mock.patch.object(daily, 'bootstrap', return_value=self.root/'archive'), \
+             mock.patch.object(daily.collector, 'PriceCatalog'), \
+             mock.patch.object(daily.head, 'refresh', return_value={'complete': True, 'newUniqueListingIds': 7}), \
+             mock.patch.object(daily, 'fill_attributes', side_effect=daily.SliceExhausted('saved')), \
+             mock.patch.object(daily.collector, 'compile_results',return_value=({}, {'listingDetailsPending': 5})) as verify, \
+             mock.patch.object(daily, 'promote', return_value={'coverage': {'queriesPending': 0}}) as promote:
+            result = daily.run_slices(self.root)
+        self.assertEqual((result['workSlices'], result['listingDetailsPending']), (3, 5))
+        self.assertTrue(verify.call_args.kwargs['require_details'])
+        self.assertTrue(promote.call_args.kwargs['allow_pending_details'])
+        self.assertFalse(result['complete'])
+
     def test_existing_daily_counts_cannot_be_replaced_by_newer_auctions(self):
         old = copy.deepcopy(self.previous)
         old['cards']['example']['grades']['psa10']['history'][0]['auctionCount'] = 2

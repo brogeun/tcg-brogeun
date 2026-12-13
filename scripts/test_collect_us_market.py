@@ -89,6 +89,25 @@ class IdentityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
             us.build_shard(catalog(), GROUP, [product(), product(pid=11)], [], "source", "capture", anchors)
 
+    def test_promo_review_pins_both_signatures_and_separates_printings(self):
+        source = catalog()
+        source["cards"][0]["rarity"] = ""
+        target = product(rarity="Promo")
+        sealed = {**target, "productId": 12, "name": "Promo Booster Box", "extendedData": [],
+                  "url": "https://www.tcgplayer.com/product/12/promo-box"}
+        review = {"source-1": ["10", "Charizard ex", "223/197", "", target["name"], "223/197", "Promo"]}
+        prices = [PRICE, {**PRICE, "subTypeName": "Normal", "marketPrice": 1}]
+        shard = us.build_shard(source, GROUP, [target, sealed], prices, "source", "capture", card_reviews=review)
+        self.assertEqual(set(shard["cards"]["source-1"]["printings"]), {"Holofoil", "Normal"})
+        self.assertEqual(shard["sealedCatalogue"], [])
+        for changed in (product(rarity="Rare"), product(rarity="Promo", title="Charizard ex (Winner)"),
+                        product(rarity="Promo", number="223/165"), product(rarity="Promo", pid=11)):
+            with self.assertRaises(ValueError):
+                us.build_shard(source, GROUP, [changed], prices, "source", "capture", card_reviews=review)
+        source["cards"][0]["name"] += " (French)"
+        with self.assertRaises(ValueError):
+            us.build_shard(source, GROUP, [target], prices, "source", "capture", card_reviews=review)
+
     def test_real_edition_and_name_suffix_not_stripped(self):
         self.assertEqual(self.build(products=[product(title="Charizard ex (Pokemon Center)")])["cards"], {})
         self.assertNotEqual(us.name("Charizard"), us.name("Charizard ex"))
@@ -173,6 +192,21 @@ class SetMappingTests(unittest.TestCase):
         duplicate = {**self.entry, "code": "EN-OTHER"}
         mappings = us.map_sets([self.entry, duplicate], [GROUP])
         self.assertTrue(all(value["status"] == "ambiguous" for value in mappings.values()))
+
+    def test_shared_reviewed_promo_group_requires_disjoint_card_product_ids(self):
+        first = {**self.entry, "name": "Classic (Blue)"}
+        second = {**self.entry, "code": "EN-RED", "name": "Classic (Red)"}
+        group = {**GROUP, "name": "Classic Collection"}
+        reviews = {}
+        for entry, pid in ((first, "1"), (second, "2")):
+            reviews[entry["code"]] = {"catalogName": entry["name"], "catalogRelease": "2026-01-01",
+                                     "providerName": group["name"], "providerGroupId": group["groupId"],
+                                     "providerRelease": "2026-01-01", "cards": {"row": [pid]}}
+        def mapped():
+            return [m["status"] for m in us.map_sets([first, second], [group], promo_sets=reviews).values()]
+        self.assertEqual(mapped(), ["mapped", "mapped"])
+        reviews["EN-RED"]["cards"]["row"] = ["1"]
+        self.assertEqual(mapped(), ["ambiguous", "ambiguous"])
 
     def test_reviewed_date_override_pins_both_dates_and_group(self):
         source = {"code": "EN-TCG1146", "name": "Triumphant", "release": "2010.11.02"}

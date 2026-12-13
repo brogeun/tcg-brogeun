@@ -80,10 +80,11 @@ class HeadRefreshTests(unittest.TestCase):
         checkpoint = base.read_json(self.source/'checkpoint.json')
         checkpoint['queries']['CSV9.5C'].update(complete=False, nextPage=3)
         base.save_json(self.source/'checkpoint.json', checkpoint)
-        fetch = mock.Mock(return_value=(12, [{'ID': 9}, {'ID': 8}]))
+        fetch = mock.Mock(side_effect=lambda q, n, size:
+                          (12, [{'ID': 9}, {'ID': 8}] if n == 1 else [{'ID': 1}, {'ID': 2}]))
         result = refresh.refresh(catalog, self.source, self.run_dir, fetcher=fetch, sleeper=lambda _: None)
         self.assertTrue(result['complete'])
-        self.assertEqual([c.args[1] for c in fetch.call_args_list], [1, 1])
+        self.assertEqual([c.args[1] for c in fetch.call_args_list], [1, 2, 1])
         self.assertEqual(result['queries']['NEW']['stopReason'], 'bounded_head')
         saved = base.read_json(self.source/'checkpoint.json')['queries']
         self.assertEqual(saved['CSV9.5C']['nextPage'], 3)
@@ -102,6 +103,40 @@ class HeadRefreshTests(unittest.TestCase):
             refresh.advance_history(self.source, result, mock.Mock(side_effect=ValueError('invalid response')),
                                     lambda _: None)
         self.assertEqual((self.source/'checkpoint.json').read_bytes(), before)
+
+    def test_interrupted_incomplete_archive_covers_several_new_pages_before_overlap(self):
+        checkpoint = base.read_json(self.source/'checkpoint.json')
+        checkpoint['queries']['CSV9.5C'].update(complete=False, nextPage=8)
+        base.save_json(self.source/'checkpoint.json', checkpoint)
+        pages = {1: (30, [{'ID': 12}, {'ID': 11}]), 2: (30, [{'ID': 10}, {'ID': 9}]),
+                 3: (30, [{'ID': 8}, {'ID': 7}]), 4: (30, [{'ID': 1}, {'ID': 2}])}
+        with self.assertRaises(TimeoutError):
+            refresh.refresh(Catalog(), self.source, self.run_dir, fetcher=mock.Mock(
+                side_effect=[pages[1], pages[2], TimeoutError('interrupted')]), attempts=1,
+                sleeper=lambda _: None, defer_gap_after=20)
+        fetch = mock.Mock(side_effect=lambda q, n, size: pages[n])
+        state = refresh.refresh(Catalog(), self.source, self.run_dir, fetcher=fetch,
+                                sleeper=lambda _: None, defer_gap_after=20)
+        self.assertEqual([c.args[1] for c in fetch.call_args_list], [1, 2, 3, 4])
+        self.assertEqual(state['newUniqueListingIds'], 6)
+        self.assertEqual(base.read_json(self.source/'checkpoint.json')['queries']['CSV9.5C']['nextPage'], 8)
+
+    def test_long_gap_releases_other_heads_and_preserves_the_first_unseen_page(self):
+        catalog = mock.Mock()
+        catalog.queries.return_value = ['CSV9.5C', 'NEW']
+        def fetch(query, number, size):
+            if query == 'NEW':
+                return 0, []
+            return 60, [{'ID': 100 - number * 2}, {'ID': 101 - number * 2}]
+        result = refresh.refresh(catalog, self.source, self.run_dir, fetcher=fetch,
+                                 sleeper=lambda _: None, defer_gap_after=2)
+        self.assertTrue(result['complete'])
+        self.assertEqual(result['queries']['CSV9.5C']['stopReason'], 'bounded_head')
+        saved = base.read_json(self.source/'checkpoint.json')['queries']
+        self.assertEqual(saved['CSV9.5C']['nextPage'], 3)
+        self.assertFalse(saved['CSV9.5C']['complete'])
+        self.assertTrue(saved['NEW']['complete'])
+        self.assertEqual(self.old_page.read_bytes(), self.page_bytes)
 
     def test_catalog_growth_during_resume_extends_frozen_baseline(self):
         self.run_refresh({1: (8, [{'ID': 5}, {'ID': 6}])}, max_pages=1)

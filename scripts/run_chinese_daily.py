@@ -67,6 +67,15 @@ def bootstrap(root):
     """Extract allowlisted public records; never replace an existing archive."""
     root = Path(root)
     archive = root / '.cache/chinese-price-backfill/cardhobby'
+    recovery = root / '.cache/chinese-daily/published-before-seed.json'
+    published = root / 'data/chinese-market.json'
+    if published.exists() and not recovery.exists():
+        previous = base.read_json(published)
+        as_of = previous.get('observedAt')
+        if as_of and not any((base.read_json(page).get('observedAt') or '') >= as_of
+                             for page in (archive / 'pages').glob('*.json')):
+            # A restored seed can already contain old refresh pages.
+            base.save_json(recovery, previous)
     with tarfile.open(root / SEED, 'r:gz') as source:
         total = 0
         for member in source:
@@ -122,7 +131,7 @@ def fill_attributes(archive, catalog, budget):
     cached = base.read_json(path)
     cached['requirePublicAttributes'] = True
     base.save_json(path, cached)
-    for quote in candidates['records']:
+    for quote in reversed(candidates['records']):
         identity = quote['listingId']
         if identity in valid:
             continue
@@ -169,7 +178,57 @@ def ensure_preserved(previous, updated):
         raise ValueError('Refusing an older observation snapshot')
 
 
-def promote(root, archive, report_dir, build=builder.build):
+def retain_seed_history(previous, market, catalog):
+    """Preserve published daily medians when the seed lacks the original auction IDs."""
+    if any(previous.get(k) != market.get(k) for k in ('source', 'market', 'currency', 'priceKind')):
+        raise ValueError('Cannot retain a different market')
+
+    def combine(old, current):
+        points = {row['date']: row for row in current.get('history', [])}
+        for row in old['history']:
+            matched = points.get(row['date'])
+            if matched is None or any(matched.get(k) != row.get(k) for k in ('auctionCount', 'priceMinor', 'sourceUrl')):
+                points[row['date']] = row
+        history = [points[day] for day in sorted(points)]
+        current.pop('observedAt', None)
+        current.update(history[-1], history=history, totalAuctionCount=sum(p['auctionCount'] for p in history))
+
+    cards, boxes = market['cards'], market['boxes']
+    for sid, old in previous['cards'].items():
+        facts = catalog.cards.get(sid)
+        if not facts or any(facts[k] != old[k] for k in ('sourceId', 'sourceSetCode', 'number', 'variant')):
+            raise ValueError('Published card identity no longer matches the catalog')
+        if sid not in cards:
+            cards[sid] = {**old, 'grades': {}}
+            for code in {ref['setCode'] for ref in facts['refs']}:
+                market['sets'][code]['pricedCards'] += 1
+        for grade, quote in old['grades'].items():
+            combine(quote, cards[sid]['grades'].setdefault(grade, {}))
+    for code, older in previous['boxes'].items():
+        for quote in older:
+            tid = quote['targetId']
+            facts = catalog.boxes.get(tid)
+            if not facts or facts['setCode'] != code or facts['cardsPerPack'] != quote['cardsPerPack']:
+                raise ValueError('Published box identity no longer matches the catalog')
+            current = next((b for b in boxes[code] if b['targetId'] == tid), None)
+            if current is None:
+                current = dict(quote)
+                boxes[code].append(current)
+                market['sets'][code]['pricedBoxFormats'] += 1
+            combine(quote, current)
+    all_boxes = [b for group in boxes.values() for b in group]
+    quotes = [g for card in cards.values() for g in card['grades'].values()] + all_boxes
+    market['coverage'].update(pricedCards=len(cards), psa10Cards=sum('psa10' in c['grades'] for c in cards.values()),
+        ACards=sum('raw' in c['grades'] for c in cards.values()), pricedBoxProducts=sum(bool(bs) for bs in boxes.values()),
+        pricedBoxFormats=len(all_boxes), verifiedPricedBoxFormats=sum(b['configurationVerified'] for b in all_boxes),
+        auctions=sum(q['totalAuctionCount'] for q in quotes))
+    observed = [p['observedAt'] for q in quotes for p in q['history'] if p.get('observedAt')]
+    if previous.get('observedAt'):
+        observed.append(previous['observedAt'])
+    market['observedAt'] = max(observed, default=None)
+
+
+def promote(root, archive, report_dir, build=builder.build, allow_pending_details=False):
     """Build in isolation; all gates precede the one atomic website-file write."""
     root, report_dir = Path(root), Path(report_dir)
     published = root / 'data/chinese-market.json'
@@ -190,14 +249,20 @@ def promote(root, archive, report_dir, build=builder.build):
         if proof.exists():
             shutil.copyfile(proof, staging / 'data/chinese-box-configurations.json')
         updated, report = build(staging, archive, report_dir / 'build')
-        if report['listingDetailsPending'] or not report['publicAttributesRequired']:
+        if not report['publicAttributesRequired'] or (report['listingDetailsPending'] and not allow_pending_details):
             raise ValueError('Incomplete archive; previous website file preserved')
+        if report['listingDetailsPending']:
+            updated['coverage']['listingDetailsPending'] = report['listingDetailsPending']
+        recovery = root / '.cache/chinese-daily/published-before-seed.json'
+        if recovery.exists():
+            retain_seed_history(base.read_json(recovery), updated, collector.PriceCatalog(staging))
+            report['coverage'] = updated['coverage']
         ensure_preserved(previous, updated)
         base.save_json(published, updated)
     return report
 
 
-def run(root=ROOT, budget=None):
+def run(root=ROOT, budget=None, publish_verified_subset=False):
     root = Path(root)
     archive = bootstrap(root)
     state_root = root / '.cache/chinese-daily'
@@ -214,16 +279,23 @@ def run(root=ROOT, budget=None):
         # The shared HTTP budget already spaces every request, including retries
         # and detail lookups. A second per-page sleep wastes the bounded slice.
         state = head.refresh(catalog, archive, run_dir, delay=0, max_pages=100,
-                             fetcher=search_fetcher(budget), sleeper=budget.pause, attempts=3)
+                             fetcher=search_fetcher(budget), sleeper=budget.pause, attempts=3, defer_gap_after=20)
         if not state['complete']:
             raise RequestLimit('Per-query 100-page bound reached; previous website file preserved')
-        attributes = fill_attributes(archive, catalog, budget)
-        if budget.remaining() <= 0:
+        try:
+            attributes = fill_attributes(archive, catalog, budget)
+        except SliceExhausted:
+            if not publish_verified_subset:
+                raise
+            _, attributes = collector.compile_results(archive, catalog, write=False, require_details=True)
+        if budget.remaining() <= 0 and not publish_verified_subset:
             raise SliceExhausted('Refresh deadline reached; previous website file preserved')
-        result = promote(root, archive, state_root / 'reports' / pointer['id'])
+        result = promote(root, archive, state_root / 'reports' / pointer['id'],
+                         allow_pending_details=publish_verified_subset)
         pointer['published'] = True
         base.save_json(pointer_path, pointer)
-        report.update(complete=True, published=True, newUniqueListingIds=state['newUniqueListingIds'],
+        complete = not attributes['listingDetailsPending'] and not result['coverage'].get('queriesPending')
+        report.update(complete=complete, headComplete=True, published=True, newUniqueListingIds=state['newUniqueListingIds'],
                       coverage=result['coverage'], listingDetailsPending=attributes['listingDetailsPending'])
         # Publish the verified current heads even if a later historical request is denied.
         # Any tail pages archived here enter the next validated build.
@@ -249,7 +321,7 @@ def run_slices(root, max_slices=3):
         raise ValueError('Use between one and three bounded work slices')
     for number in range(1, max_slices + 1):
         try:
-            result = run(root)
+            result = run(root, publish_verified_subset=number == max_slices)
             return {**result, 'workSlices': number}
         except SliceExhausted:
             if number == max_slices:

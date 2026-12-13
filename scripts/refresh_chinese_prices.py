@@ -62,7 +62,7 @@ def advance_history(source, current, fetcher, sleeper, page_limit=6):
 
 
 def refresh(catalog, source, run_dir, delay=1.5, max_pages=100,
-            fetcher=collector.fetch_page, sleeper=time.sleep, attempts=5):
+            fetcher=collector.fetch_page, sleeper=time.sleep, attempts=5, defer_gap_after=None):
     source, run_dir = Path(source), Path(run_dir)
     checkpoint = base.read_json(source / 'checkpoint.json')
     if checkpoint.get('source') != 'cardhobby' or checkpoint.get('currency') != 'CNY':
@@ -70,6 +70,8 @@ def refresh(catalog, source, run_dir, delay=1.5, max_pages=100,
     size = checkpoint.get('pageSize')
     if type(size) is not int or not 1 <= size <= 60:
         raise ValueError('Invalid archive page size')
+    if defer_gap_after is not None and (type(defer_gap_after) is not int or defer_gap_after < 1):
+        raise ValueError('Head coverage must include at least one page')
     queries = catalog.queries()
     run_dir.mkdir(parents=True, exist_ok=True)
     state_path = run_dir / 'refresh-progress.json'
@@ -119,13 +121,18 @@ def refresh(catalog, source, run_dir, delay=1.5, max_pages=100,
             save_observed_page(archive_path, query, number, size, total, rows, observed)
             end = number * size >= total
             overlap = bool(rows) and ids <= known[query]
-            # Without a completed archive, the front page supplies current observations.
-            # An independent cursor fills older pages without delaying the other heads.
-            bounded_head = not checkpoint['queries'].get(query, {}).get('complete')
+            first_head = not known[query] and not checkpoint['queries'].get(query, {}).get('complete')
+            cutoff = defer_gap_after is not None and number >= min(max_pages, defer_gap_after)
+            if end:
+                reason = 'end_of_results'
+            elif overlap:
+                reason = 'saved_page_overlap'
+            elif first_head or cutoff:
+                reason = 'bounded_head'
+            else:
+                reason = 'page_limit'
             progress.update(pagesFetched=number, totalCount=total, newIds=sorted(new_ids),
-                            observedAt=observed, complete=end or overlap or bounded_head,
-                            stopReason='end_of_results' if end else 'saved_page_overlap' if overlap else
-                            'bounded_head' if bounded_head else 'page_limit')
+                            observedAt=observed, complete=reason != 'page_limit', stopReason=reason)
             base.save_json(state_path, state)
             print(f'[{index}/{len(queries)}] {query} · {number}페이지 · 새 기록 {len(new_ids):,}건' +
                   (' · 대조 완료' if progress['complete'] else ''), flush=True)
@@ -137,9 +144,16 @@ def refresh(catalog, source, run_dir, delay=1.5, max_pages=100,
     for query in queries:
         progress = state['queries'][query]
         previous = checkpoint['queries'].get(query, {})
-        if previous.get('complete') or not progress['complete']:
+        if not progress['complete']:
             continue
-        if progress['stopReason'] == 'end_of_results':
+        if progress['stopReason'] == 'bounded_head':
+            next_page = progress['pagesFetched'] + 1
+            if previous and not previous.get('complete'):
+                next_page = min(next_page, max(2, previous.get('nextPage', 2)))
+            checkpoint['queries'][query] = {**previous, 'complete': False, 'nextPage': next_page,
+                                            'totalCount': progress['totalCount']}
+            changed = True
+        elif not previous.get('complete') and progress['stopReason'] == 'end_of_results':
             checkpoint['queries'][query] = {**previous, 'complete': True,
                 'nextPage': progress['pagesFetched'] + 1, 'totalCount': progress['totalCount']}
             changed = True
@@ -149,6 +163,8 @@ def refresh(catalog, source, run_dir, delay=1.5, max_pages=100,
             changed = True
     if changed:
         base.save_json(source / 'checkpoint.json', checkpoint)
+    state['scope'] = 'current_heads_with_separate_historical_coverage'
+    state['queries'] = {query: state['queries'][query] for query in queries}
     state['completedAt'] = datetime.now(timezone.utc).isoformat()
     state['complete'] = all(state['queries'].get(q, {}).get('complete') for q in queries)
     state['newUniqueListingIds'] = len({sid for q in queries for sid in state['queries'][q]['newIds']})
@@ -171,6 +187,8 @@ def main(argv=None):
     source = args.source or args.root / '.cache/chinese-price-backfill/cardhobby'
     run_dir = args.run_dir or args.root / '.cache/chinese-price-refresh' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     catalog = collector.PriceCatalog(args.root)
+    checkpoint_path = source / 'checkpoint.json'
+    previous_checkpoint = checkpoint_path.read_bytes() if checkpoint_path.exists() else None
     try:
         state = refresh(catalog, source, run_dir, args.delay, args.max_pages)
     finally:
@@ -181,7 +199,8 @@ def main(argv=None):
         else:
             collector.validate_saved_prices(args.root, source, allow_network=sys.exc_info()[0] is None)
     print(json.dumps({'refreshComplete':state['complete'], 'newUniqueListingIds':state['newUniqueListingIds'],
-                      'scope':state['scope'], 'historicalCheckpointPreserved':True}, ensure_ascii=False))
+                      'scope':state['scope'], 'historicalCheckpointPreserved':
+                      previous_checkpoint == (checkpoint_path.read_bytes() if checkpoint_path.exists() else None)}, ensure_ascii=False))
     return 0 if state['complete'] else 1
 
 

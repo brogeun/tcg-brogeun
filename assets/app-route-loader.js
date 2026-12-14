@@ -22,7 +22,7 @@
     riftboundStyle: {href:local('riftbound-catalog.css','20260909-rb1')},
     chiikawaStyle: {href:local('chiikawa-catalog.css','20261214-ck-krw')},
     cardinfoStyle: {href:local('tcg-card-info.css','20261113-mobile-captions1')},
-    collectionsStyle: {href:local('collections.css','20261213-artist-layout')},
+    collectionsStyle: {href:local('collections.css','20261214-artist-app2')},
     koreanStyle: {href:local('korean-promos.css','20261101-responsive-image1')},
     chinese: {src:local('chinese-catalog.js','20261113-cn-new-boxes2'),ready:()=>!!root.ChineseCatalog},
     english: {src:local('english-catalog.js','20261213-photo-recovery'),ready:()=>typeof root.EnglishCatalog?.ensureData==='function'},
@@ -32,7 +32,7 @@
     aliases: {src:local('tcg-search-aliases.js','20261101-ko1'),ready:()=>!!root.TCGSearchAliases},
     cardinfo: {src:local('tcg-card-info.js','20261213-photo-recovery'),ready:()=>!!root.TCGCardInfo},
     codec: {src:local('collection-catalog-codec.js','20261030-collections1'),ready:()=>!!root.CollectionCatalogCodec},
-    collections: {src:local('collections.js','20261112-menu1'),ready:()=>!!root.TCGCollections},
+    collections: {src:local('collections.js','20261214-artist-app2'),ready:()=>!!root.TCGCollections},
     korean: {src:local('korean-promos.js','20261106-partial1'),ready:()=>!!root.KoreanPromos},
   };
   const profiles = {

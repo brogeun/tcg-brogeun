@@ -247,7 +247,8 @@ def packed(cards, game, language, version):
                                   'artistIds', 'characterIds', 'rarity', 'marketId', 'marketVerified', 'form',
                                   'sourceUrl', 'detailSourceUrl', 'sourceOnly', 'imageStatus', 'variantLabel',
                                   'sprite', 'cardType', 'canonicalId', 'printingStatus', 'artistGoalStatus', 'retired',
-                                  'artistCreditStatus', 'characterDiscoveryVerified', 'sourceArtistIds', 'officialGoalSourceIds', 'imageSourceUrl') if any(field in card for card in cards)]
+                                  'artistCreditStatus', 'characterDiscoveryVerified', 'sourceArtistIds', 'officialGoalSourceIds', 'imageSourceUrl',
+                                  'quoteProductId') if any(field in card for card in cards)]
     references = {'nameOriginal': 'name', 'detailSourceUrl': 'sourceUrl'}
     dictionaries = {}
     for field in ['name', 'nameOriginal', 'setCode', 'image', 'rarity', 'sourceUrl', 'detailSourceUrl', 'artistCreditStatus']:
@@ -356,7 +357,7 @@ def finish_allowlists(args, *, resumed=True):
             if not isinstance(value, bool):
                 raise ValueError('Non-boolean registry flag: ' + flag)
             record[flag] = value
-        for field in ('marketId', 'canonicalId', 'retired'):
+        for field in ('marketId', 'canonicalId', 'retired', 'quoteProductId'):
             if card.get(field):
                 record[field] = card[field]
         registries[card['id'][4]][card['id']] = record
@@ -433,6 +434,11 @@ def write_manifest(out, catalog, cards):
             for field in ('game', 'language', 'sourceKey'):
                 if record[field] != card[field]:
                     raise ValueError('Registry identity metadata differs')
+            if record.get('quoteProductId') != card.get('quoteProductId'):
+                raise ValueError('Registry price binding differs')
+            if 'quoteProductId' in record and (record['language'] != 'ja' or record.get('marketId')
+                    or record.get('retired') or not re.fullmatch(r'[1-9][0-9]*', record['quoteProductId'])):
+                raise ValueError('Invalid price binding')
             for field in ('marketVerified', 'sourceOnly', 'characterDiscoveryVerified'):
                 if not isinstance(record.get(field), bool) or record[field] is not card.get(field, False):
                     raise ValueError('Registry boolean boundary differs: ' + field)

@@ -1,6 +1,8 @@
 """Apply reviewed credits to the deploy copy of the immutable cp1 card registry."""
 import collections
 import hashlib
+import json
+import re
 from types import SimpleNamespace
 from pathlib import Path
 
@@ -14,8 +16,51 @@ def add_once(items, value):
         items.append(value)
 
 
-def apply(data, verify_only=False):
+def quote_links(cards, reviewed, official, products):
+    # Only one artist printing may claim a product, including across provider aliases.
+    occupied = {str(c['marketId']) for c in cards.values() if c.get('marketId')}
+    available = {str(p['id']): p for p in products if p.get('kind') == 'card'}
+    links = {}
+    eligible = [card for card in cards.values() if card['language'] == 'ja' and card['artistIds']
+                and not any(card.get(f) for f in ('marketId', 'marketVerified', 'retired', 'canonicalId'))]
+    pokemon = {c['id'] for c in eligible if c['game'] == 'pokemon'}
+    for identity, entry in reviewed.items():
+        pid = entry['productId']
+        product = available.get(pid, {})
+        if (identity not in pokemon or not re.fullmatch(r'[1-9][0-9]*', pid) or pid in occupied
+                or entry['language'] != 'ja' or product.get('brand') != 'pokemon'
+                or product.get('productNumber') != entry['code']
+                or entry['sourceUrl'] != 'https://snkrdunk.com/apparels/' + pid):
+            raise ValueError('Recheck Japanese Pokémon product: ' + identity)
+        links[identity] = pid
+        occupied.add(pid)
+
+    # Do not strip variant suffixes or redirect English printings with the same printed number.
+    matched = [o for o in official if o.get('matchStatus') == 'matched' and o.get('language') == 'ja'
+               and o.get('brand') == 'onepiece' and o.get('kind') == 'card']
+    official_counts = collections.Counter(o['officialId'] for o in matched)
+    product_counts = collections.Counter(str(o['marketProductId']) for o in matched)
+    by_id = {o['officialId']: o for o in matched}
+    pending = collections.defaultdict(list)
+    for card in eligible:
+        if card['game'] != 'onepiece':
+            continue
+        source = card['sourceKey'].removeprefix('limitless:ja:')
+        row = by_id.get(source)
+        if (not row or official_counts[source] != 1 or row['setCode'] != card['setCode']
+                or row['id'] != 'JP:ONEPIECE:' + source or row['fullId'] != source):
+            continue
+        pid = str(row['marketProductId'])
+        if (pid not in occupied and re.fullmatch(r'[1-9][0-9]*', pid) and product_counts[pid] == 1
+                and str(row['productId']) == pid and available.get(pid, {}).get('brand') == 'onepiece'):
+            pending[pid].append(card['id'])
+    links.update({ids[0]: pid for pid, ids in pending.items() if len(ids) == 1})
+    return links
+
+
+def apply(data, verify_only=False, *, market_root=None):
     out = Path(data)
+    market = Path(market_root) if market_root else out.parent
     source = out / 'sources' / EVIDENCE
     review = load(source)
     if review['schemaVersion'] != 1:
@@ -39,7 +84,21 @@ def apply(data, verify_only=False):
     characters = {c['id']: c for c in catalog['characters']}
     if len(cards) != coverage['registryCards']:
         raise ValueError('Collection registry size changed')
-    if done:
+    curated = list(review['profiles'])
+
+    def pricing():
+        links = quote_links(cards, load(out / 'sources/collection-quote-links.json'),
+                            load(market / 'onepiece-official-search.json')['cards'],
+                            load(market / 'cards-meta.json')['cards'])
+        # Price changes and refresh timestamps must not invalidate private write revisions.
+        digest = hashlib.sha256(json.dumps([links, curated, 'single-printing-cover-v1'], sort_keys=True).encode()).hexdigest()
+        return links, digest
+
+    links, digest = pricing() if done else (None, None)
+    if done and coverage.get('quoteLinksSha256') == digest:
+        actual = {i: c['quoteProductId'] for i, c in cards.items() if 'quoteProductId' in c}
+        if links != actual or catalog.get('curatedArtists') != curated:
+            raise ValueError('Stale collection price links')
         for entry in review['cards']:
             aid = entry['artistId']
             c = cards[key(artists[aid]['game'], entry.get('language', 'ja'), entry['sourceKey'])]
@@ -52,6 +111,9 @@ def apply(data, verify_only=False):
             if not a['ko'] or not a['coverImage'] or cards[a['coverCardId']]['sourceKey'] != profile['coverKey']:
                 raise ValueError('Missing artist translation or artwork: ' + aid)
         return {'version': catalog['version'], 'reviewed': len(review['cards']), 'profiles': len(review['profiles'])}
+
+    if verify_only:
+        raise ValueError('Price links did not reach the catalogue')
 
     # Retain all card IDs, including the English Exeggutor's previous printed byline.
     for old, dest in review['redirects'].items():
@@ -154,7 +216,13 @@ def apply(data, verify_only=False):
             a['sourceCandidateCount'] = candidates[a['id']]
         elif rows:
             a['verification'] = 'source-confirmed'
-        if a.get('coverCardId') in seen or a['id'] in review['profiles']:
+        # A credited artist with just one illustrated printing has an unambiguous
+        # cover. Keep existing curated covers and all saved printing IDs intact.
+        single = (a['id'] in artists and not a.get('coverCardId') and len(rows) == 1
+                  and bool(rows[0].get('image')) and a['id'] in rows[0]['artistIds'])
+        if single:
+            a['coverCardId'] = a['representative'] = rows[0]['id']
+        if single or a.get('coverCardId') in seen or a['id'] in review['profiles']:
             cover = cards[a['coverCardId']]
             a.update(coverImage=cover['image'], coverName=cover['name'], coverLanguage=cover['language'],
                      coverCard={f: cover[f] for f in ('id', 'name', 'image', 'language', 'game')})
@@ -164,7 +232,15 @@ def apply(data, verify_only=False):
             else:
                 a.pop('coverSprite', None)
 
-    coverage.update(retiredCardsRetained=sum(bool(c.get('retired')) for c in cards.values()),
+    if links is None:
+        links, digest = pricing()
+    for identity, card in cards.items():
+        card.pop('quoteProductId', None)
+        if identity in links:
+            card['quoteProductId'] = links[identity]
+    catalog['curatedArtists'] = curated
+    coverage.update(quoteLinksSha256=digest, quoteProductLinks=len(links),
+                    retiredCardsRetained=sum(bool(c.get('retired')) for c in cards.values()),
                     artistReviewSha256=fingerprint, registryCards=len(cards), artistLabels=len(artists),
                     artistsWithSourceCards=sum(bool(a['cardIds']) for a in artists.values()),
                     sourceEvidenceCards=sum(bool(c.get('sourceOnly')) for c in cards.values()),
@@ -176,7 +252,7 @@ def apply(data, verify_only=False):
     coverage['limitations'] = [s.replace('three official exact printings', 'reviewed exact printings')
                                for s in coverage['limitations']]
     current = catalog['version']
-    stamp = hashlib.sha256((current + ':' + fingerprint).encode()).hexdigest()[:16]
+    stamp = hashlib.sha256((current + ':' + fingerprint + ':' + digest).encode()).hexdigest()[:16]
     version = catalog['version'] = 'cp1-art-' + stamp
     for label, rows in shards.items():
         target = out / 'cards' / (label + '.json')

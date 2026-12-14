@@ -37,6 +37,14 @@ CREATE TABLE IF NOT EXISTS user_card_states (
   updated_at TEXT NOT NULL,
   PRIMARY KEY(user_id,card_key)
 );
+CREATE TABLE IF NOT EXISTS user_card_grades (
+  user_id TEXT NOT NULL,
+  card_key TEXT NOT NULL,
+  grade_mask INTEGER NOT NULL CHECK(typeof(grade_mask)='integer' AND grade_mask BETWEEN 0 AND 7),
+  revision INTEGER NOT NULL CHECK(typeof(revision)='integer' AND revision>=1),
+  PRIMARY KEY(user_id,card_key),
+  FOREIGN KEY(user_id,card_key) REFERENCES user_card_states(user_id,card_key) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS collection_mutations (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   scope_id TEXT NOT NULL,
@@ -219,15 +227,71 @@ export function validateSnapshotScope(scope,keys,cards,catalog) {
   }
   if(keys.some(key=>!allowed.has(key)))fail(400,'scope_mismatch','선택한 작가·캐릭터 범위 밖의 카드가 포함돼 있습니다.');
 }
+// Stored flag assignments are stable: raw = 1, PSA 9 = 2, PSA 10 = 4.
+const GRADE_BITS = Object.freeze({raw:1,psa9:2,psa10:4});
+const GRADES = Object.keys(GRADE_BITS);
+export function manualSelection(owned,grades) {
+  if(typeof owned!=='boolean')fail(400,'bad_request','보유 표시는 참 또는 거짓이어야 합니다.');
+  // Older clients send just the flag. Preserve explicit grades on a repeated check.
+  if(grades===undefined)return {grades:undefined,mask:null};
+  if(!Array.isArray(grades)||grades.length>GRADES.length||!!grades.length!==owned||
+     grades.some(grade=>!GRADES.includes(grade))||new Set(grades).size!==grades.length)
+    fail(400,'bad_request','보유 카드의 등급을 확인해 주세요.');
+  return {grades:GRADES.filter(grade=>grades.includes(grade)),mask:grades.reduce((mask,grade)=>mask|GRADE_BITS[grade],0)};
+}
+function holdingProductId(card) {
+  // Only the versioned server registry can link printings to private assets.
+  if(!card)return null;
+  if(card.sourceOnly!==true&&card.marketVerified===true&&/^\d+$/.test(String(card.marketId||'')))return String(card.marketId);
+  if(card.language==='ja'&&typeof card.quoteProductId==='string'&&/^[1-9]\d*$/.test(card.quoteProductId))return card.quoteProductId;
+  return null;
+}
 export async function ownership(context,keys,cards) {
-  const result=Object.create(null);for(const key of keys)result[key]={manualOwned:false,holdingOwned:false,owned:false,revision:0};
+  const result=Object.create(null),products=new Map();
+  for(const key of keys){
+    result[key]={manualOwned:false,manualGrades:[],holdingOwned:false,holdingGrades:[],owned:false,revision:0};
+    const product=holdingProductId(cards.get(key));
+    if(product)products.set(key,product);
+  }
   if(!keys.length)return result;
-  // A bounded index read per account, not one DB read per card/collection.
-  const states=await context.env.DB.prepare('SELECT card_key, manual_owned, revision FROM user_card_states WHERE user_id = ?').bind(context.user.id).all();
-  for(const state of states.results||[])if(Object.hasOwn(result,state.card_key)){if(!isRevision(state.revision))fail(503,'unavailable','보유 표시를 확인할 수 없습니다.');result[state.card_key].manualOwned=state.manual_owned===1;result[state.card_key].revision=state.revision;}
-  const holdings=await context.env.DB.prepare("SELECT card_id FROM holdings WHERE user_id = ? AND qty > 0 AND grade IN ('raw','psa9','psa10')").bind(context.user.id).all();
-  const marketIds=new Set((holdings.results||[]).map(row=>String(row.card_id)));
-  for(const key of keys){const card=cards.get(key),state=result[key];state.holdingOwned=!!card && card.sourceOnly!==true && card.marketVerified===true && /^\d+$/.test(String(card.marketId||'')) && marketIds.has(String(card.marketId));state.owned=state.manualOwned||state.holdingOwned;}
+  // Single-card reads and ordinary snapshots should not transfer the entire account.
+  // The all-collections summary can span more than the limit for one JSON binding.
+  const scoped=keys.length<=LIMITS.cards,db=context.env.DB,user=context.user.id;
+  const stateQuery=db.prepare(`SELECT s.card_key,s.manual_owned,s.revision,g.grade_mask
+    FROM user_card_states s LEFT JOIN user_card_grades g USING(user_id,card_key,revision)
+    WHERE s.user_id=?${scoped?' AND s.card_key IN (SELECT value FROM json_each(?))':''}`);
+  const states=await (scoped?stateQuery.bind(user,JSON.stringify(keys)):stateQuery.bind(user)).all();
+  for(const state of states.results||[]){
+    const row=result[state.card_key];if(!row)continue;
+    if(!isRevision(state.revision))fail(503,'unavailable','보유 표시를 확인할 수 없습니다.');
+    row.revision=state.revision;
+    row.manualOwned=state.manual_owned===1;
+    // An old check did not specify a grade. Use raw only until an exact asset
+    // is available, and retain the flag so it can be cleared independently.
+    if(row.manualOwned&&!state.grade_mask){row.legacyManual=true;row.manualGrades=['raw'];}
+    else if(row.manualOwned)row.manualGrades=GRADES.filter(grade=>(state.grade_mask&GRADE_BITS[grade])!==0);
+    row.owned=row.manualOwned;
+  }
+  if(!products.size)return result;
+  const holdingQuery=db.prepare(`SELECT card_id,grade,SUM(qty) AS qty FROM holdings
+    WHERE user_id=? AND qty>0 AND grade IN ('raw','psa9','psa10')
+    ${scoped?'AND card_id IN (SELECT value FROM json_each(?))':''} GROUP BY card_id,grade`);
+  const holdings=await (scoped?holdingQuery.bind(user,JSON.stringify([...new Set(products.values())])):holdingQuery.bind(user)).all();
+  const byProduct=new Map();
+  for(const {card_id,grade,qty} of holdings.results||[]){
+    if(!Number.isSafeInteger(qty)||qty<1)fail(503,'unavailable','보유 수량을 확인할 수 없습니다.');
+    const id=String(card_id);
+    if(!byProduct.has(id))byProduct.set(id,new Map());
+    byProduct.get(id).set(grade,qty);
+  }
+  for(const [key,id] of products){
+    const quantities=byProduct.get(id);if(!quantities)continue;
+    const row=result[key];
+    row.holdingGrades=GRADES.filter(grade=>quantities.has(grade)).map(grade=>({grade,qty:quantities.get(grade)}));
+    row.holdingOwned=row.holdingGrades.length>0;
+    if(row.legacyManual&&row.holdingOwned)row.manualGrades=[];
+    row.owned=row.manualOwned||row.holdingOwned;
+  }
   return result;
 }
 export function rowRecord(row) {

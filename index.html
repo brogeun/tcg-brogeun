@@ -2586,7 +2586,7 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
 <script src="/assets/news-detail.js?v=20260908-links1"></script>
 <link rel="stylesheet" href="/assets/card-favorites.css?v=20260907-favorites1">
 <script src="/assets/card-search-client.js?v=20261113-search-pages1"></script>
-<script src="/assets/app-route-loader.js?v=20261213-photo-recovery"></script>
+<script src="/assets/app-route-loader.js?v=20261214-artist-app2"></script>
 <script src="/assets/portfolio-summary-client.js?v=20261104-modular1"></script>
 <script src="/assets/card-thumbnails.js?v=20261213-photo-recovery"></script>
 <script>
@@ -2771,6 +2771,7 @@ document.addEventListener('click', e => {
 // 브라우저 뒤로가기
 window.addEventListener('popstate', e => {
   if (window.restoreSetHistory?.(e.state)) return;
+  if (window.TCGCollections?.restoreHistory?.(e.state)) return;
   // ① 모달/슬라이드 열려있으면 — 뒤로가기(iOS 스와이프 포함)는 "닫기"로만 동작, 페이지 유지
   //    (모달 위에서 스와이프하면 페이지가 통째로 바뀌어버리는 문제 방지)
   const _sp = document.getElementById('slidePanel');
@@ -2824,6 +2825,7 @@ window.addEventListener('popstate', e => {
       const isHome = !hash || hash === 'home';
       // 1) 모달/오버레이 열려있으면 닫기 우선
       if (window.backFromSetView?.()) return;
+      if (window.TCGCollections?.back?.()) return;
       if (document.getElementById('slidePanel')?.classList.contains('show') && !document.querySelector('#anyModal.open')) {
         backFromSlidePanel();
         return;

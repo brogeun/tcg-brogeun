@@ -13,6 +13,30 @@ const base=(n,more={})=>({id:key(n),sourceKey:'source:'+n,game:'pokemon',languag
 function load(fetchImpl=async()=>{throw Error('Unexpected fetch');},cryptoImpl){const module={exports:{}};const context=vm.createContext({module,URL,AbortController,fetch:fetchImpl,console,Set,Map,Number,JSON,...(cryptoImpl?{crypto:cryptoImpl}:{})});vm.runInContext(source,context);return module.exports;}
 async function check(name,fn){await fn();checks.push(name);}
 const api=load();
+await check('only an exact product and supported grade may supply a price',()=>{
+  const {quotedProduct,gradePrices}=api._test;
+  const card=base(1,{marketId:'900',marketVerified:true});
+  assert.equal(quotedProduct(card),'900');
+  assert.equal(quotedProduct({...card,sourceOnly:true}),'');
+  assert.equal(quotedProduct({...card,sourceOnly:true,quoteProductId:'122054'}),'122054');
+  assert.equal(quotedProduct({...card,language:'en',quoteProductId:'122054'}),'');
+  assert.equal(quotedProduct(base(2,{quoteProductId:'910?x'})),'');
+  const payload={id:'900',ok:true,grades:{psa9:{lowest_ask:0,currency:'JPY'},psa10:{lowest_ask:20000,currency:'JPY'}},noListingGrades:['raw']};
+  assert.throws(()=>gradePrices('901',payload));
+  const prices=gradePrices('900',payload);
+  assert.equal(prices.raw.message,'매물 없음');assert.equal(prices.psa9,undefined);assert.equal(prices.psa10.amount,20000);
+  assert.equal(gradePrices('900',{...payload,unavailableGrades:['psa10']}).psa10,undefined);
+  assert.equal(gradePrices('900',{...payload,grades:{raw:{lowest_ask:888,currency:'JPY'}}}).raw.amount,undefined);
+});
+await check('same grade uses asset quantity once and different manual grades remain distinct',()=>{
+  const {ownedRows,normalizeOwnership}=api._test;
+  const values=normalizeOwnership({manualOwned:true,manualGrades:['psa10','raw'],holdingGrades:[{grade:'psa10',qty:2},{grade:'box',qty:2},{grade:'psa9',qty:0}]});
+  assert.deepEqual(Array.from(ownedRows(values),r=>[r.grade,r.qty,r.linked]),[['raw',1,false],['psa10',2,true]]);
+  assert.equal(ownedRows(normalizeOwnership({manualOwned:true}))[0].grade,'raw');
+  assert.equal(ownedRows(normalizeOwnership({holdingOwned:true})).length,0);
+  assert.deepEqual(Array.from(ownedRows(normalizeOwnership({manualOwned:true,manualGrades:[],legacyManual:true,holdingGrades:[{grade:'psa9',qty:1}]})),r=>r.grade),['psa9']);
+});
+
 await check('older WebCrypto generates RFC4122 v4 UUID from CSPRNG bytes',()=>{let calls=0;const oldCrypto={getRandomValues(bytes){calls++;assert.equal(bytes.length,16);assert.equal(bytes.constructor.name,'Uint8Array');bytes.fill(255);return bytes;}};const instance=load(undefined,oldCrypto);const generated=instance._test.uuid();assert.equal(generated,'ffffffff-ffff-4fff-bfff-ffffffffffff');assert.match(generated,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);assert.equal(calls,1);assert.ok(!source.includes('Math.random'));});
 await check('UUID generation requires a cryptographically secure platform API',()=>{assert.throws(()=>load(undefined,{})._test.uuid(),/안전한 연결/);const native='00000000-0000-4000-8000-000000000001';let calls=0;const instance=load(undefined,{randomUUID(){calls++;return native;},getRandomValues(){throw Error('must prefer randomUUID');}});assert.equal(instance._test.uuid(),native);assert.equal(calls,1);});
 await check('canonical printing identity and image boundary',()=>{assert.equal(api.normalizeCard(base(1)).id,key(1));assert.equal(api.normalizeCard(base(1,{id:'12345'})),null);assert.equal(api.normalizeCard(base(1,{image:'javascript:alert(1)'})).image,'');assert.equal(api.normalizeCard(base(1,{image:'http://example.test/card.png'})).image,'');assert.equal(api.normalizeCard(base(1,{image:'images/onepiece/OP01.png'})).image,'/images/onepiece/OP01.png');});

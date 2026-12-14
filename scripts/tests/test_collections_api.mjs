@@ -50,6 +50,11 @@ const fixtures={
   [key(6)]:{game:'pokemon',language:'ja',sourceKey:'extra:source:6',marketId:'1001',marketVerified:true,sourceOnly:true},
   [key(7)]:{game:'pokemon',language:'ja',sourceKey:'official:printing:7',marketId:'1001',marketVerified:true,sourceOnly:true,characterDiscoveryVerified:true},
   [key(8)]:{game:'pokemon',language:'ja',sourceKey:'extra:source:8',marketId:'1001',marketVerified:true,sourceOnly:true,characterDiscoveryVerified:'true'},
+  [key(9)]:{game:'pokemon',language:'ja',sourceKey:'promo:009',sourceOnly:true,quoteProductId:'1001'},
+  [key(10)]:{game:'pokemon',language:'en',sourceKey:'promo:010',sourceOnly:true,quoteProductId:'1001'},
+  [key(11)]:{game:'pokemon',language:'ja',sourceKey:'promo:011',sourceOnly:true,quoteProductId:1001},
+  [key(12)]:{game:'pokemon',language:'ja',sourceKey:'promo:012',sourceOnly:true,quoteProductId:'1001oops'},
+  [key(13)]:{game:'pokemon',language:'ja',sourceKey:'promo:013',marketVerified:true,marketId:'1002',quoteProductId:'1001'},
 };
 const catalog={schemaVersion:1,version:VERSION,artists:[{id:'pokemon:fixture',game:'pokemon',cardIds:[key(1),key(2),key(6)]}],characters:[{id:'pokemon:base',game:'pokemon',cardIds:[key(1),key(2),key(6),key(7),key(8)],megaCardIds:[key(2)],evolutionIds:['pokemon:base','pokemon:evo']},{id:'pokemon:evo',game:'pokemon',cardIds:[key(3)],megaCardIds:[],evolutionIds:['pokemon:base','pokemon:evo']}]};
 
@@ -64,7 +69,7 @@ test('collections private APIs: signed-session + actual SQLite boundary and conc
   const removeAccount=(await loadModule(join(root,'functions/api/auth/delete-account.js'))).module;
   const migration=await readFile(join(root,'functions/_schema/collections.sql'),'utf8');
   assert.equal(migration.slice(migration.indexOf('\nCREATE TABLE')).replace(/\r\n/g,'\n').trim(),shared.COLLECTION_SCHEMA.trim());
-  await db.script(`CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT);CREATE TABLE holdings(id INTEGER PRIMARY KEY,user_id TEXT REFERENCES users(id),card_id TEXT,grade TEXT,qty INTEGER,buy_price INTEGER);CREATE TABLE transactions(id INTEGER PRIMARY KEY,user_id TEXT REFERENCES users(id),price INTEGER);INSERT INTO users VALUES('${ACCOUNT_A}','a@fixture.invalid'),('${ACCOUNT_B}','b@fixture.invalid');INSERT INTO holdings VALUES(1,'${ACCOUNT_A}','1001','raw',2,100),(2,'${ACCOUNT_A}','1001','psa10',1,200),(3,'${ACCOUNT_A}','1002','box',1,300),(4,'${ACCOUNT_A}','1003','raw',1,400),(5,'${ACCOUNT_B}','1002','raw',1,500);INSERT INTO transactions VALUES(1,'${ACCOUNT_A}',123),(2,'${ACCOUNT_B}',456);`);
+  await db.script(`CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT);CREATE TABLE holdings(id INTEGER PRIMARY KEY,user_id TEXT REFERENCES users(id),card_id TEXT,grade TEXT,qty INTEGER,buy_price INTEGER);CREATE TABLE transactions(id INTEGER PRIMARY KEY,user_id TEXT REFERENCES users(id),price INTEGER);INSERT INTO users VALUES('${ACCOUNT_A}','a@fixture.invalid'),('${ACCOUNT_B}','b@fixture.invalid');INSERT INTO holdings VALUES(1,'${ACCOUNT_A}','1001','raw',2,100),(2,'${ACCOUNT_A}','1001','psa10',1,200),(3,'${ACCOUNT_A}','1002','box',1,300),(4,'${ACCOUNT_A}','1003','raw',1,400),(5,'${ACCOUNT_B}','1002','raw',1,500),(6,'${ACCOUNT_A}','1001','psa10',2,180),(7,'${ACCOUNT_A}','1001','psa9',0,50);INSERT INTO transactions VALUES(1,'${ACCOUNT_A}',123),(2,'${ACCOUNT_B}',456);`);
   await db.script(migration);await db.script(migration);
   const secret='offline-collections-test-secret',tokens={};
   for(const account of [ACCOUNT_A,ACCOUNT_B])tokens[account]=await jwt.signJwt({sub:account,exp:Math.floor(Date.now()/1000)+3600},secret);
@@ -121,6 +126,67 @@ test('collections private APIs: signed-session + actual SQLite boundary and conc
     await call('PUT','/api/collection-ownership',{cardKey:key(2),manualOwned:true,expectedRevision:2,catalogVersion:VERSION});
     const replayed=await call('PUT','/api/collection-ownership',off);assert.equal(replayed.data.replayed,true);assert.equal(replayed.data.ownership[key(2)].revision,3);assert.equal(replayed.data.ownership[key(2)].manualOwned,true);
     assert.equal((await call('PUT','/api/collection-ownership',{...off,manualOwned:true})).status,409,'mutationId reuse with another payload rejected');
+  });
+  const ownPath='/api/collection-ownership';
+  const readState=async (n,options)=> (await call('GET',ownPath+'?cardKeys='+key(n),undefined,options)).data.ownership[key(n)];
+  const gradeBody=(n,revision,grades,mutation)=>({cardKey:key(n),manualOwned:!!grades.length,manualGrades:grades,expectedRevision:revision,catalogVersion:VERSION,mutationId:id(mutation)});
+  await t.test('only the registry can link a Japanese quote ID, verified primary IDs win and quantities are grouped by grade',async()=>{
+    const expected=[{grade:'raw',qty:2},{grade:'psa10',qty:3}];
+    const rows=(await call('GET',ownPath+'?cardKeys='+[1,2,3,6,9,10,11,12,13].map(key).join(','))).data.ownership;
+    for(const n of [1,9])assert.deepEqual(rows[key(n)].holdingGrades,expected);
+    for(const n of [2,3,6,10,11,12,13])assert.deepEqual(rows[key(n)].holdingGrades,[]);
+    const fromB=await readState(9,{account:ACCOUNT_B});
+    assert.deepEqual(fromB.holdingGrades,[]);assert.equal(fromB.owned,false);
+    const spoof=await call('PUT',ownPath,{...gradeBody(10,0,['psa9'],501),quoteProductId:'1001',marketVerified:true,holdingGrades:expected});
+    assert.equal(spoof.status,200);assert.deepEqual(spoof.data.ownership[key(10)].holdingGrades,[]);
+  });
+  await t.test('manual grades persist across reads, are separate from quantities, and cannot double-count collection progress',async()=>{
+    const body=gradeBody(1,1,['psa10','psa9'],502),first=await call('PUT',ownPath,body);
+    assert.equal(first.status,200);
+    const state=await readState(1);
+    assert.deepEqual(state,{manualOwned:true,manualGrades:['psa9','psa10'],holdingOwned:true,holdingGrades:[{grade:'raw',qty:2},{grade:'psa10',qty:3}],owned:true,revision:2});
+    assert.deepEqual(first.data.ownership[key(1)],state);
+    const snapshot=(await call('GET',`/api/collections/${id(1)}`)).data.collection;
+    assert.equal(snapshot.ownedCount,2);assert.deepEqual(snapshot.ownership[key(1)],state);
+    const retry=await call('PUT',ownPath,{...body,manualGrades:['psa9','psa10']});
+    assert.equal(retry.data.replayed,true);assert.equal(retry.data.acceptedRevision,2);
+    assert.equal((await call('PUT',ownPath,{...body,manualGrades:['psa10']})).status,409);
+    assert.deepEqual((await readState(1,{account:ACCOUNT_B})).manualGrades,[]);
+    const legacy=await call('PUT',ownPath,{cardKey:key(1),expectedRevision:2,manualOwned:true,catalogVersion:VERSION});
+    assert.deepEqual(legacy.data.ownership[key(1)].manualGrades,state.manualGrades);
+    const clear=await call('PUT',ownPath,gradeBody(1,3,[],503));
+    assert.deepEqual(clear.data.ownership[key(1)],{...state,manualOwned:false,manualGrades:[],revision:4});
+    const replay=await call('PUT',ownPath,body);assert.equal(replay.data.replayed,true);
+    assert.deepEqual(replay.data.ownership[key(1)].manualGrades,[]);
+  });
+  await t.test('invalid, duplicate, inconsistent or unsupported grade choices cannot mutate state',async()=>{
+    const body=gradeBody(11,0,['raw'],504);
+    for(const manualGrades of [null,'psa9',[],['raw','raw'],['psa10','box'],['psa8'],['PSA9'],[1],[['raw']],['__proto__']]){
+      assert.equal((await call('PUT',ownPath,{...body,manualGrades})).status,400);
+    }
+    assert.equal((await call('PUT',ownPath,{...body,manualOwned:false})).status,400);
+    assert.equal((await readState(11)).revision,0);
+  });
+  await t.test('two writes at the same revision cannot mix the accepted receipt and losing grades',async()=>{
+    const bodies=[gradeBody(11,0,['psa10'],505),gradeBody(11,0,['psa9'],506)];
+    const results=await Promise.all(bodies.map(body=>call('PUT',ownPath,body)));
+    assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+    const winner=bodies[results.findIndex(r=>r.status===200)];
+    assert.deepEqual((await readState(11)).manualGrades,winner.manualGrades);
+    const duplicate=gradeBody(11,1,['raw','psa9','psa10'],507);
+    const retried=await Promise.all([1,2].map(()=>call('PUT',ownPath,duplicate)));
+    assert(retried.every(r=>r.status===200&&r.data.acceptedRevision===2));
+    assert.deepEqual((await readState(11)).manualGrades,duplicate.manualGrades);
+  });
+  await t.test('a failed grade write rolls back both the ownership flag and its receipt',async()=>{
+    await db.script(`CREATE TRIGGER reject_grade BEFORE INSERT ON user_card_grades WHEN NEW.card_key='${key(12)}' BEGIN SELECT RAISE(ABORT,'fixture failure'); END;`);
+    const body=gradeBody(12,0,['psa9'],508);
+    try{
+      assert.equal((await call('PUT',ownPath,body)).status,503);
+      assert.equal((await readState(12)).revision,0);
+      assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM collection_mutations WHERE request_id=?').bind(body.mutationId).first()).n,0);
+    }finally{await db.script('DROP TRIGGER reject_grade;');}
+    assert.equal((await call('PUT',ownPath,body)).status,200);
   });
   await t.test('same printing across collections creates no asset/transaction rows or balance changes',async()=>{
     assert.deepEqual((await db.prepare('SELECT * FROM holdings ORDER BY id').all()).results,assetSnapshot);
@@ -225,6 +291,45 @@ test('collections private APIs: signed-session + actual SQLite boundary and conc
     version='cache-v2';await read();assert.equal(reads,2);
     version='cache-v1';await read();assert.equal(reads,3,'old generation was evicted rather than retained');
   });
+  await t.test('lazy migration upgrades old boolean rows without resetting their revisions or requiring a backfill',async()=>{
+    const oldDB=new Database(),customEnv={...env,DB:oldDB};
+    try{
+      await oldDB.script(`CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT);CREATE TABLE holdings(user_id TEXT,card_id TEXT,grade TEXT,qty INTEGER);
+        INSERT INTO users VALUES('${ACCOUNT_A}','a@fixture.invalid');
+        CREATE TABLE user_card_states (user_id TEXT NOT NULL,card_key TEXT NOT NULL,manual_owned INTEGER NOT NULL,revision INTEGER NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(user_id,card_key));
+        INSERT INTO user_card_states VALUES('${ACCOUNT_A}','${key(2)}',1,8,'old'),('${ACCOUNT_A}','${key(1)}',0,3,'old');`);
+      const legacy=await readState(2,{customEnv});
+      assert.equal(legacy.legacyManual,true);assert.deepEqual(legacy.manualGrades,['raw']);assert.equal(legacy.revision,8);
+      assert.deepEqual((await readState(1,{customEnv})).manualGrades,[]);
+      const saved=await call('PUT',ownPath,gradeBody(2,8,['psa10'],509),{customEnv});
+      assert.equal(saved.status,200);assert.deepEqual((await readState(2,{customEnv})).manualGrades,['psa10']);
+      const off=await call('PUT',ownPath,{cardKey:key(2),expectedRevision:9,manualOwned:false,catalogVersion:VERSION},{customEnv});
+      assert.deepEqual(off.data.ownership[key(2)].manualGrades,[]);
+      const on=await call('PUT',ownPath,{cardKey:key(2),expectedRevision:10,manualOwned:true,catalogVersion:VERSION},{customEnv});
+      assert.deepEqual(on.data.ownership[key(2)].manualGrades,['raw']);
+    }finally{oldDB.close();}
+  });
+  await t.test('legacy marks never add a raw copy to a graded holding, explicit raw marks do, and clearing preserves assets',async()=>{
+    const cardKey=key(2),get=()=>readState(2,{account:ACCOUNT_B}),opts={account:ACCOUNT_B};
+    await db.prepare('UPDATE holdings SET grade=? WHERE user_id=? AND card_id=?').bind('psa10',ACCOUNT_B,'1002').run();
+    try{
+      await db.prepare('INSERT INTO user_card_states VALUES(?,?,1,1,?)').bind(ACCOUNT_B,cardKey,'old').run();
+      const legacy={manualOwned:true,legacyManual:true,manualGrades:[],holdingOwned:true,holdingGrades:[{grade:'psa10',qty:1}],owned:true,revision:1};
+      assert.deepEqual(await get(),legacy);
+      const repeated=await call('PUT',ownPath,{cardKey,expectedRevision:1,manualOwned:true,catalogVersion:VERSION},opts);
+      assert.deepEqual(repeated.data.ownership[cardKey],{...legacy,revision:2});
+      await db.prepare('UPDATE holdings SET qty=0 WHERE user_id=?').bind(ACCOUNT_B).run();
+      assert.deepEqual(await get(),{...legacy,manualGrades:['raw'],holdingOwned:false,holdingGrades:[],revision:2});
+      await db.prepare('UPDATE holdings SET qty=1 WHERE user_id=?').bind(ACCOUNT_B).run();
+      const cleared=await call('PUT',ownPath,gradeBody(2,2,[],510),opts);
+      assert.deepEqual(cleared.data.ownership[cardKey],{manualOwned:false,manualGrades:[],holdingOwned:true,holdingGrades:legacy.holdingGrades,owned:true,revision:3});
+      const explicit=await call('PUT',ownPath,gradeBody(2,3,['raw'],511),opts);
+      assert.deepEqual(explicit.data.ownership[cardKey],{manualOwned:true,manualGrades:['raw'],holdingOwned:true,holdingGrades:legacy.holdingGrades,owned:true,revision:4});
+      assert.deepEqual(await get(),explicit.data.ownership[cardKey]);
+    }finally{
+      await db.prepare('UPDATE holdings SET grade=?,qty=1 WHERE user_id=? AND card_id=?').bind('raw',ACCOUNT_B,'1002').run();
+    }
+  });
   await t.test('default lazy bootstrap is authenticated, additive, concurrent-safe, and preserves existing portfolio rows',async()=>{
     const freshDB=new Database();
     try{
@@ -236,7 +341,7 @@ test('collections private APIs: signed-session + actual SQLite boundary and conc
       assert.equal(bootstraps,0,'cross-origin or anonymous request must not create tables');
       const calls=await Promise.all(Array.from({length:5},()=>call('GET','/api/collections',undefined,{customEnv:freshEnv})));
       assert(calls.every(result=>result.status===200));assert.equal(bootstraps,1,'concurrent authenticated requests share one schema bootstrap');
-      assert.equal((await freshDB.prepare('SELECT COUNT(*) AS n FROM sqlite_master WHERE type=\'table\' AND name IN (\'collections\',\'collection_mutations\',\'user_card_states\')').first()).n,3);
+      assert.equal((await freshDB.prepare('SELECT COUNT(*) AS n FROM sqlite_master WHERE type=\'table\' AND name IN (\'collections\',\'collection_mutations\',\'user_card_states\',\'user_card_grades\')').first()).n,4);
       assert.deepEqual((await freshDB.prepare('SELECT * FROM holdings').all()).results,[{id:99,user_id:ACCOUNT_A,card_id:'1001',grade:'raw',qty:1,buy_price:900}]);
       assert.equal((await freshDB.prepare('SELECT price FROM transactions').first()).price,900);
       for(let n=0;n<49;n++)await freshDB.prepare('INSERT INTO collections(user_id,id,title,items_json,snapshot_json,catalog_version,create_hash,created_at,updated_at) VALUES(?,?,?,\'[]\',\'{"kind":"manual"}\',?,?,?,?)').bind(ACCOUNT_A,id(1000+n),'fixture',VERSION,'fixture','2026-10-29T00:00:00Z','2026-10-29T00:00:00Z').run();
@@ -271,9 +376,9 @@ test('collections private APIs: signed-session + actual SQLite boundary and conc
     assert.deepEqual((await db.prepare('SELECT * FROM holdings ORDER BY id').all()).results,assetSnapshot);
     assert.deepEqual((await db.prepare('SELECT * FROM transactions ORDER BY id').all()).results,txSnapshot);
   });
-  await t.test('account deletion removes all three optional collection tables atomically; preserves other user',async()=>{
+  await t.test('account deletion removes all optional collection tables atomically; preserves other user',async()=>{
     const response=await removeAccount.onRequestPost({request:new Request('https://tcghub.example/api/auth/delete-account',{method:'POST',headers:{Cookie:`session=${tokens[ACCOUNT_A]}`,'Content-Type':'application/json'},body:JSON.stringify({confirm:'DELETE'})}),env});assert.equal(response.status,200);
-    for(const table of ['collections','collection_mutations','user_card_states'])assert.equal((await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id=?`).bind(ACCOUNT_A).first()).n,0);
+    for(const table of ['collections','collection_mutations','user_card_states','user_card_grades'])assert.equal((await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id=?`).bind(ACCOUNT_A).first()).n,0);
     assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM collections WHERE user_id=?').bind(ACCOUNT_B).first()).n,1);
     assert.equal((await call('GET','/api/collections')).status,401);
     assert.equal((await call('GET','/api/collections',undefined,{account:ACCOUNT_B})).status,200);

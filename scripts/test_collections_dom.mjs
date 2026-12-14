@@ -13,7 +13,7 @@ const css=readFileSync(overlay+'/assets/collections.css','utf8');
 const key=n=>'cp1_00000000-0000-5000-8000-'+String(n).padStart(12,'0');
 const A='pokemon:Artist A',B='pokemon:Artist B',C='pokemon:species:15',F='pokemon:species:14';
 const card=(n,more={})=>({id:key(n),sourceKey:'jp:'+n,game:'pokemon',language:'ja',name:'카드 '+n,nameOriginal:'Card '+n,number:String(n),setCode:'SV1',image:'https://example.test/card-'+n+'.webp',artistIds:[],characterIds:[],rarity:'AR',marketVerified:false,...more});
-const ja=[card(1,{artistIds:[A]}),card(2,{artistIds:[A]}),card(3,{artistIds:[A]})];
+const ja=[card(1,{artistIds:[A],sourceOnly:true,quoteProductId:'122054'}),card(2,{artistIds:[A],marketVerified:true,marketId:'106796'}),card(3,{artistIds:[A]})];
 for(let i=10;i<32;i++)ja.push(card(i,{artistIds:[B],name:i===31?'검색끝 카드':'큰작가 카드 '+i}));
 ja.push(card(40,{name:'독침붕',characterIds:[C]}),card(41,{name:'메가독침붕',form:'mega',characterIds:[C]}),card(42,{name:'딱충이',characterIds:[F]}),card(43,{name:'출처독침붕',sourceOnly:true,characterIds:[C]}));
 ja.push(card(90,{name:'Potion Item',aliases:['회복약']}),card(91,{name:'source boundary verified',sourceOnly:true,characterDiscoveryVerified:true}),card(92,{name:'source boundary string',sourceOnly:true,characterDiscoveryVerified:'true'}));
@@ -30,7 +30,7 @@ function boot({owner='owner-a',lostCreate=false,oldCrypto=false,query='',hash='#
   Object.defineProperty(window.HTMLSelectElement.prototype,'value',{configurable:true,get(){return (this.querySelector('option[selected]')||this.querySelector('option'))?.getAttribute('value')||'';},set(v){for(const o of this.querySelectorAll('option')){if(o.getAttribute('value')===v)o.setAttribute('selected','');else o.removeAttribute('selected');}}});
   const records=new Map([['owner-a',[]],['owner-b',[]]]),marks=new Map(),holdings=new Set([key(1)]),calls=[],toasts=[];
   let lose=lostCreate,loginCalls=0,heldList=null,blockList=false;
-  const states=(account,ids)=>Object.fromEntries(ids.map(id=>{const m=marks.get(account+':'+id)||{manualOwned:false,revision:0};const holdingOwned=account==='owner-a'&&holdings.has(id);return [id,{...m,holdingOwned,owned:m.manualOwned||holdingOwned}];}));
+  const states=(account,ids)=>Object.fromEntries(ids.map(id=>{const m=marks.get(account+':'+id)||{manualOwned:false,revision:0};const holdingOwned=account==='owner-a'&&holdings.has(id);return [id,{...m,holdingOwned,holdingGrades:holdingOwned?[{grade:'psa10',qty:2}]:[],owned:m.manualOwned||holdingOwned}];}));
   const full=(account,c)=>({...c,itemCount:c.cardKeys.length,ownership:states(account,c.cardKeys),ownedCount:Object.values(states(account,c.cardKeys)).filter(s=>s.owned).length});
   const answer=(account,payload,status=200)=>({ok:status<400,status,json:async()=>({ok:status<400,accountId:account,catalogVersion:'test-v1',...payload})});
   let delayedShard='',queuedShardReplies=[],loseItemReply=false;const itemReceipts=new Map();
@@ -42,11 +42,15 @@ function boot({owner='owner-a',lostCreate=false,oldCrypto=false,query='',hash='#
       if(delayedShard&&url.includes(delayedShard))return new Promise(resolve=>queuedShardReplies.push(()=>resolve(result())));
       return result();
     }
+    if(url.startsWith('/api/card-grades?id=')){
+      assert.equal(options.credentials,'omit');
+      return {ok:true,json:async()=>({ok:true,id:url.split('=')[1],grades:{psa10:{lowest_ask:2000,currency:'KRW'},psa9:{lowest_ask:1250,currency:'KRW'}},noListingGrades:['raw']})};
+    }
     const account=options.headers['X-Collection-Account'];assert.ok(account);const u=new URL(url,'https://tcghub.kr'),method=options.method||'GET';const body=options.body?JSON.parse(options.body):{};
     if(u.pathname==='/api/collection-ownership'){
       if(method==='GET')return answer(account,{ownership:states(account,(u.searchParams.get('cardKeys')||'').split(','))});
       const old=marks.get(account+':'+body.cardKey)||{manualOwned:false,revision:0};if(old.revision!==body.expectedRevision)return answer(account,{message:'conflict'},409);
-      marks.set(account+':'+body.cardKey,{manualOwned:body.manualOwned,revision:old.revision+1});return answer(account,{ownership:states(account,[body.cardKey])});
+      marks.set(account+':'+body.cardKey,{manualOwned:body.manualOwned,manualGrades:body.manualGrades,revision:old.revision+1});return answer(account,{ownership:states(account,[body.cardKey])});
     }
     if(u.pathname==='/api/collections'){
       if(method==='GET'){
@@ -108,4 +112,59 @@ await check('manual picker CAS conflict reloads target revision and permits deli
 await check('collection tab follows dynamically moved Chiikawa and remains in card info tabs',async()=>{const a=boot();const tabs=a.document.querySelector('#ciTabs'),chiikawa=tabs.querySelector('[data-ci="chiikawa"]');const extra=a.document.createElement('button');extra.dataset.ci='digimon';tabs.append(extra);tabs.append(chiikawa);await a.tick();assert.equal(chiikawa.nextElementSibling.dataset.ci,'collections');assert.equal(a.document.querySelectorAll('#ciTabs [data-ci="collections"]').length,1);});
 await check('focus refresh keeps a pending manual picker scope and updates the same collection',async()=>{const a=boot();await manualPicker(a);a.holdShard('pokemon-en');a.change('[data-tcc-picker-language]','en');await a.tick();a.window.dispatchEvent(new a.window.Event('focus'));await a.tick();a.releaseShards();await a.tick();assert.equal(a.document.querySelector('.tcc-modal-overlay').hidden,false);assert.equal(a.document.querySelector('[data-tcc-picker-language]').value,'en');assert.ok(a.document.querySelector('[data-tcc-picker-add="'+key(50)+'"]'));});
 
+await check('artist collection reads quantities, switches grade in place and restores selected grades',async()=>{
+  const a=boot();await a.enter();assert.ok(!a.calls.some(c=>c.url.startsWith('/api/card-grades')));
+  a.click('[data-tcc-entity="'+A+'"]');await a.tick();
+  const value=n=>a.document.querySelector('[data-tcc-value="'+key(n)+'"]').textContent;
+  const total=()=>a.document.querySelector('[data-tcc-total]').textContent;
+  assert.match(value(1),/PSA 10 ×2/);assert.match(value(1),/4,000원/);assert.equal(value(2),'');
+  assert.equal(a.calls.filter(c=>c.url.startsWith('/api/card-grades')).length,1);
+  a.change('[data-tcc-own="'+key(2)+'"]',true);await a.tick();
+  assert.match(value(2),/매물 없음/);assert.match(total(),/합계 제외 1장/);
+  const choose=grade=>{
+    const select=a.document.querySelector('[data-tcc-grade="'+key(2)+'"]');
+    Object.defineProperty(select,'value',{value:grade,configurable:true});
+    select.dispatchEvent(new a.window.Event('change',{bubbles:true}));
+  };
+  choose('psa9');await a.tick();assert.match(value(2),/1,250원/);assert.match(total(),/5,250원/);
+  assert.equal(a.marks.get('owner-a:'+key(2)).manualGrades.join(),'psa9');
+  assert.equal(a.document.querySelector('[data-tcc-grade="'+key(2)+'"]').parentNode.querySelector('span').textContent,'PSA 9');
+  assert.equal(a.calls.filter(c=>c.url.startsWith('/api/card-grades')).length,2);
+  a.click('[data-tcc-card="'+key(2)+'"]');await a.tick();
+  assert.ok(!a.document.querySelector('.tcc-modal a'));
+  a.change('[data-tcc-manual][value="psa10"]',true);await a.tick();assert.match(total(),/7,250원/);
+  assert.match(value(2),/PSA 9/);assert.match(value(2),/PSA 10/);
+  a.click('[data-tcc-action="close-modal"]');
+  a.window.dispatchEvent(new a.window.Event('focus'));await a.tick();assert.match(total(),/7,250원/);
+  a.click('[data-tcc-owned-filter="missing"]');await a.tick();assert.equal(a.document.querySelectorAll('.tcc-card').length,1);
+  a.click('[data-tcc-owned-filter="all"]');await a.tick();a.switchOwner('owner-b');await a.tick();
+  assert.equal(value(1),'');assert.equal(value(2),'');assert.ok(a.document.querySelector('[data-tcc-total]').hidden);
+  choose('psa10');await a.tick();assert.match(value(2),/2,000원/);
+  assert.ok(a.document.querySelector('[data-tcc-own="'+key(2)+'"]').checked);
+  a.change('[data-tcc-own="'+key(2)+'"]',false);await a.tick();assert.equal(value(2),'');
+  assert.ok(a.calls.filter(c=>c.options.method==='PUT').every(c=>!('price' in c.body)&&!('productId' in c.body)));
+});
+await check('artist direct links pin the verified cover once without changing the stored order',async()=>{
+  const before=catalog.artists[0].coverCardId;
+  catalog.artists[0].coverCardId=key(3);
+  try{
+    const a=boot({query:'?collection=artists&artist='+encodeURIComponent(A)});
+    await a.tick();
+    assert.deepEqual(Array.from(a.document.querySelectorAll('.tcc-card-art'),el=>el.dataset.tccCard),[key(3),key(1),key(2)]);
+    assert.ok(a.document.querySelector('.tcc-artist-progress'));
+    a.click('[data-tcc-action="back"]');await a.tick();
+    assert.ok(a.document.querySelector('.tcc-spotlight'));
+    const fallback=boot({query:'?collection=artists&artist=unknown'});await fallback.tick();
+    assert.ok(fallback.document.querySelector('.tcc-spotlight'));
+  }finally{catalog.artists[0].coverCardId=before;}
+});
+await check('pending artist credits remain searchable without opening an empty card list',async()=>{
+  catalog.artists.push(profile('pokemon:pending','카드미확정',[]));
+  try {
+    const a=boot();await a.enter();a.input('#tccEntityQuery','카드미확정');await a.tick();
+    const button=a.document.querySelector('.tcc-entity-row');
+    assert.ok(button.disabled);assert.ok(!button.hasAttribute('data-tcc-entity'));
+    assert.match(button.textContent,/수록 카드 확인 중/);
+  } finally {catalog.artists.pop();}
+});
 const report={passed:checks.length,failed:0,checks,sourceSha256:createHash('sha256').update(source).digest('hex'),scope:'Offline production-module DOM integration with synthetic public catalog and private API; no actual account or portfolio writes.'};if(process.env.COLLECTIONS_DOM_REPORT)writeFileSync(process.env.COLLECTIONS_DOM_REPORT,JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));

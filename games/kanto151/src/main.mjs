@@ -1,5 +1,7 @@
 import {configureLocale,localizeData} from './i18n.mjs';
 import {World,THREE} from './world.mjs';
+import {GLTFLoader} from '../vendor/GLTFLoader.js';
+import {installFieldLoader} from './verdant.mjs';
 import {PokemonResources} from './pokemon.mjs';
 import {Game} from './game.mjs';
 import {UI} from './ui.mjs';
@@ -16,6 +18,7 @@ try{
  ({biomes,compositions,regionsLocalized}=withHarbor({biomes,compositions,regionsLocalized}));
  configureLocale({entities,messages,literals},qaMode?'ko-KR':loadSave(globalThis.localStorage,raw=>migrateFiveSave(raw,compositions))?.settings.locale||'ko-KR');localizeData({species,moves,biomes,speciesLocalized,regionsLocalized,movesLocalized});
  const world=new World(document.querySelector('#world'));
+ installFieldLoader(world,THREE,GLTFLoader);
  world.compositions=compositions;
  const resources=new PokemonResources(THREE,manifest,new URL('../assets/cobblemon/',import.meta.url).href,{maxSpecies:24});
  const game=new Game(world,resources,{species,moves,biomes,chart,manifest,design,compositions,qaMode});

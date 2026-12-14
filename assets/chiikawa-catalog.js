@@ -1,12 +1,12 @@
 /* Chiikawa Weiss Schwarz Blau catalogue extension for TCG Hub.
  * Load after the existing language/Riftbound catalogue scripts.
- * Public static data only: no authentication, prices, portfolio or writes.
+ * Public static data only: no authentication, portfolio or writes.
  */
 (() => {
   'use strict';
   if (window.ChiikawaCatalog) return;
 
-  const VERSION = '20261022-pr009';
+  const VERSION = '20261214-ck-krw';
   const DATA_URL = '/data/chiikawa-catalog.json';
   const PAGE_SIZE = 18;
   const BRAND = 'chiikawa';
@@ -144,7 +144,7 @@
           inclusionType: text(rawCard.inclusionType, 80),
           image: localImage(rawCard.image),
           imageOriginal: sourceURL(rawCard.imageOriginal),
-          sourceUrls: [...new Set((Array.isArray(rawCard.sourceUrls) ? rawCard.sourceUrls : []).map(sourceURL).filter(Boolean))].slice(0, 8),
+          sourceUrls: [...new Set((Array.isArray(rawCard.sourceUrls) ? rawCard.sourceUrls : []).map(sourceURL).filter(url => url && url !== 'https://www.c-labo-online.jp/product/350485'))].slice(0, 8),
           promoInfo: text(rawCard.promoInfo, 300),
           needsReview: [...new Set((Array.isArray(rawCard.needsReview) ? rawCard.needsReview : []).filter(reason => typeof reason === 'string').map(reason => reason.slice(0, 120)))],
         };
@@ -167,7 +167,97 @@
     };
   }
 
+  const shops = {
+    sq: ['마스터즈스퀘어', 'www.square-bushiroad.com'],
+    cl: ['카드라보', 'www.c-labo-online.jp'],
+    tc: ['토레캇치', 'www.torecatchi-blau.com'],
+    nc: ['노던크로스', 'www.northerncross-cs.com']
+  };
+  const kinds = {stock:'판매가', soldOut:'품절 참고가', cart:'재고 미확인', sale:'거래가', ask:'판매 희망가'};
+  let prices, loadingPrices;
+  function won(yen) {
+    const fx = window.TCGFX;
+    if (!fx?.getState?.().available) return '환율 확인 중';
+    const value = fx.convert(yen, 'JPY');
+    return Number.isSafeInteger(value) && value > 0 ? '₩' + value.toLocaleString('ko-KR') : '—';
+  }
+
+  function factHTML(item) {
+    return esc(item).replace(/([0-9][0-9,]*)엔/g, (_, value) => {
+      const yen = Number(value.replace(/,/g, ''));
+      if (!Number.isSafeInteger(yen) || yen < 1) return '—';
+      return '<span data-ck-msrp="' + yen + '">' + won(yen) + '</span>';
+    });
+  }
+
+  function refreshAmounts() {
+    document.querySelectorAll('[data-ck-msrp]').forEach(node => {
+      node.textContent = won(Number(node.dataset.ckMsrp));
+    });
+    document.querySelectorAll('[data-ck-prices]').forEach(node => {
+      node.innerHTML = priceRows(node.dataset.ckPrices, node.classList.contains('ck-quotes-full'));
+    });
+  }
+  window.addEventListener('tcg:fx-updated', refreshAmounts);
+
+  function quote(number, key) {
+    const q = prices?.cards?.[number]?.[key];
+    if (!q || !Number.isSafeInteger(q.yen) || q.yen < 1 || q.yen >= 10000000) return null;
+    const single = key === 'single';
+    const date = single ? prices.observed : q.date;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+    const amount = won(q.yen);
+    if (single) {
+      if (!Object.prototype.hasOwnProperty.call(shops, q.shop) || !/^\d+$/.test(q.id) ||
+          !['stock','soldOut','cart'].includes(q.state)) return null;
+      const [shop, host] = shops[q.shop];
+      return {amount, date, shop, kind:kinds[q.state], url:'https://' + host + '/product/' + q.id};
+    }
+    if (q.shop !== 'yahoo' || !/^z\d+$/.test(q.id) || !['sale','ask'].includes(q.state)) return null;
+    return {amount, date, shop:'야후 플리마', kind:kinds[q.state], url:'https://paypayfleamarket.yahoo.co.jp/item/' + q.id};
+  }
+
+  function priceRows(number, detail) {
+    if (!prices) return prices === null ? '가격 로딩 실패' : '가격 확인 중…';
+    return [['single','싱글'],['psa10','PSA 10'],['psa9','PSA 9']].map(([key, label]) => {
+      const q = quote(number, key);
+      if (!detail && !q && key !== 'single') return '';
+      const kind = q ? (key === 'single' && q.kind === '판매가' && !detail ? '' : ' ' + q.kind) : '';
+      const amount = q ? q.amount : '—';
+      const source = detail && q ? '<small>' + esc(q.shop + ' · ' + q.date) + ' ↗</small>' : '';
+      const body = '<span>' + label + esc(kind) + '</span><b>' + esc(amount) + '</b>' + source;
+      const cls = 'ck-quote' + (q ? '' : ' ck-unquoted');
+      return detail && q ? '<a class="' + cls + '" href="' + esc(q.url) + '" target="_blank" rel="noopener noreferrer nofollow">' + body + '</a>'
+        : '<span class="' + cls + '">' + body + '</span>';
+    }).join('');
+  }
+
+  function priceHTML(card, detail = false) {
+    return '<span class="ck-quotes' + (detail ? ' ck-quotes-full' : '') + '" data-ck-prices="' + esc(card.number) + '">' + priceRows(card.number, detail) + '</span>';
+  }
+
+  // Independent of grid navigation and catalogue availability. Never block opening a card.
+  function loadPrices(force) {
+    if (loadingPrices || (prices && !force)) return;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    loadingPrices = fetch('/data/chiikawa-prices.json', {cache:'no-cache', credentials:'omit', signal:controller.signal})
+      .then(r => {
+        if (!r.ok || !/application\/json/i.test(r.headers.get('content-type') || '')) throw Error('Prices unavailable');
+        return r.json();
+      }).then(data => {
+        if (data?.schemaVersion !== 1 || data.currency !== 'JPY' || !data.cards) throw Error('Invalid prices');
+        prices = data;
+      }).catch(() => { prices = null; }).finally(() => {
+        clearTimeout(timeout);
+        loadingPrices = null;
+        refreshAmounts();
+      });
+  }
+
+
   function load(force = false) {
+    loadPrices(force);
     if (catalogue && !force) return Promise.resolve(catalogue);
     if (loadPromise && !force) return loadPromise;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -217,8 +307,8 @@
   /* Chiikawa product/promo descriptions - v1 */
   function setFactsHTML(set, small = false) {
     if (!set || !Array.isArray(set.productFacts) || !set.productFacts.length) return '';
-    if (small) return `<span class="ck-facts-teaser">${set.productFacts.slice(0, 2).map(item => `<span>• ${esc(item)}</span>`).join('')}</span>`;
-    return `<section class="ck-product-info" aria-label="${esc(set.name)} 상품 정보"><strong>${set.productType === 'promo_collection' ? '프로모 카드 입수 안내' : '박스 구성·특별 레어 안내'}</strong><ul>${set.productFacts.map(item => `<li>${esc(item)}</li>`).join('')}</ul>${set.productNote ? `<p>${esc(set.productNote)}</p>` : ''}<p class="ck-facts-caution">※ 제공된 정리 자료 기준의 참고 정보입니다. 행사·재판·특전 조건은 실제 판매·배포 공지를 확인해 주세요.</p></section>`;
+    if (small) return `<span class="ck-facts-teaser">${set.productFacts.slice(0, 2).map(item => `<span>• ${factHTML(item)}</span>`).join('')}</span>`;
+    return `<section class="ck-product-info" aria-label="${esc(set.name)} 상품 정보"><strong>${set.productType === 'promo_collection' ? '프로모 카드 입수 안내' : '박스 구성·특별 레어 안내'}</strong><ul>${set.productFacts.map(item => `<li>${factHTML(item)}</li>`).join('')}</ul>${set.productNote ? `<p>${esc(set.productNote)}</p>` : ''}<p class="ck-facts-caution">※ 제공된 정리 자료 기준의 참고 정보입니다. 행사·재판·특전 조건은 실제 판매·배포 공지를 확인해 주세요.</p></section>`;
   }
 
   function noteHTML(data) {
@@ -323,7 +413,7 @@
     const cards = rarityCards.filter(card => matches(card, cardQuery));
     const total = Math.max(1, Math.ceil(cards.length / PAGE_SIZE));
     page = Math.max(1, Math.min(page, total));
-    grid.innerHTML = cards.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(card => `<button type="button" class="ck-card" data-ck-card="${esc(card.id)}" aria-label="${esc(card.name + ', ' + card.number)} 카드 정보">${imageHTML(card)}<span class="ck-card-copy"><strong>${esc(card.name)}</strong><span class="ck-card-number">${esc(card.number)}</span><span class="ck-badges">${badges(card)}</span></span></button>`).join('') || '<div class="ck-message">검색 결과가 없습니다. 카드 이름·번호·레어도를 확인해 주세요.</div>';
+    grid.innerHTML = cards.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(card => `<button type="button" class="ck-card" data-ck-card="${esc(card.id)}" aria-label="${esc(card.name + ', ' + card.number)} 카드 정보">${imageHTML(card)}<span class="ck-card-copy"><strong>${esc(card.name)}</strong><span class="ck-card-number">${esc(card.number)}</span><span class="ck-badges">${badges(card)}</span>${priceHTML(card)}</span></button>`).join('') || '<div class="ck-message">검색 결과가 없습니다. 카드 이름·번호·레어도를 확인해 주세요.</div>';
     const count = document.getElementById('ckCardCount');
     count.textContent = `${activeSet.cards.length}개 카드${cardQuery || cardRarities.length ? ' · 결과 ' + cards.length + '개' : ''} · ${page} / ${total} 페이지`;
     window.CardRarityFilters?.mount(document.getElementById('ckRarityFilters'), {cards:activeSet.cards, selected:cardRarities, onChange(next) {
@@ -374,7 +464,7 @@
     if (card.promoInfo) rows.push(['특전·입수 경로', card.promoInfo]);
     const links = card.sourceUrls.map(url => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer nofollow">${esc(sourceName(url))} ↗</a>`).join('');
     const original = card.imageOriginal && /\.(png|jpe?g|webp|gif)(?:$|[?#])/i.test(card.imageOriginal) ? `<a href="${esc(card.imageOriginal)}" target="_blank" rel="noopener noreferrer nofollow">원본 이미지 ↗</a>` : '';
-    present(`${toolbar(true)}<div class="ck-scroll ck-detail-scroll"><article class="ck-detail">${imageHTML(card, true)}<div class="ck-detail-copy"><span class="ck-eyebrow">바이스슈발츠 브라우 · 치이카와</span><h2 id="ckCardTitle">${esc(card.name)}</h2>${card.nameJa && card.nameJa !== card.name ? `<p class="ck-japanese-name" lang="ja">${esc(card.nameJa)}</p>` : ''}<p class="ck-detail-number">${esc(card.number)}</p><div class="ck-badges">${badges(card)}</div><p class="ck-price-note">시세 정보는 제공하지 않습니다.</p><dl class="ck-facts">${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>${links || original ? `<section class="ck-sources" aria-label="카드 정보 출처"><h3>출처</h3><div>${links}${original}</div></section>` : ''}<button type="button" class="ck-button ck-back-button" data-ck-back>수록 카드로 돌아가기</button></div></article></div>`, 'ckCardTitle', modalRequest, '[data-ck-back]');
+    present(`${toolbar(true)}<div class="ck-scroll ck-detail-scroll"><article class="ck-detail">${imageHTML(card, true)}<div class="ck-detail-copy"><span class="ck-eyebrow">바이스슈발츠 브라우 · 치이카와</span><h2 id="ckCardTitle">${esc(card.name)}</h2>${card.nameJa && card.nameJa !== card.name ? `<p class="ck-japanese-name" lang="ja">${esc(card.nameJa)}</p>` : ''}<p class="ck-detail-number">${esc(card.number)}</p><div class="ck-badges">${badges(card)}</div>${priceHTML(card, true)}<dl class="ck-facts">${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>${links || original ? `<section class="ck-sources" aria-label="카드 정보 출처"><h3>출처</h3><div>${links}${original}</div></section>` : ''}<button type="button" class="ck-button ck-back-button" data-ck-back>수록 카드로 돌아가기</button></div></article></div>`, 'ckCardTitle', modalRequest, '[data-ck-back]');
   }
 
   async function open(code, cardId = '', force = false) {

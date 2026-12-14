@@ -25,6 +25,14 @@ CREATE TABLE IF NOT EXISTS user_card_states (
   updated_at TEXT NOT NULL,
   PRIMARY KEY(user_id,card_key)
 );
+CREATE TABLE IF NOT EXISTS user_card_grades (
+  user_id TEXT NOT NULL,
+  card_key TEXT NOT NULL,
+  grade_mask INTEGER NOT NULL CHECK(typeof(grade_mask)='integer' AND grade_mask BETWEEN 0 AND 7),
+  revision INTEGER NOT NULL CHECK(typeof(revision)='integer' AND revision>=1),
+  PRIMARY KEY(user_id,card_key),
+  FOREIGN KEY(user_id,card_key) REFERENCES user_card_states(user_id,card_key) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS collection_mutations (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   scope_id TEXT NOT NULL,

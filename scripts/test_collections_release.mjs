@@ -57,6 +57,8 @@ function validate(base){
       assert.equal(record.marketVerified===true,card.marketVerified===true);
       assert.equal(record.sourceOnly===true,card.sourceOnly===true,'Source-only registry boundary mismatch');
       assert.equal(record.characterDiscoveryVerified===true,card.characterDiscoveryVerified===true,'Verified character supplement boundary mismatch');
+      assert.equal(record.quoteProductId,card.quoteProductId,'Grade quote registry mismatch');
+      if(record.quoteProductId){assert.equal(card.language,'ja');assert.match(record.quoteProductId,/^[1-9]\d{0,11}$/);}
       if(record.marketVerified)assert.match(String(record.marketId),/^\d+$/);
     }
   }
@@ -98,7 +100,7 @@ function validate(base){
   assets.assertOrder('collection-catalog-codec.js','collections.js','cardinfo');
   const required=['functions/_shared/collections.js','functions/api/collections/index.js','functions/api/collections/[id].js','functions/api/collections/[id]/items.js','functions/api/collection-ownership.js','functions/api/auth/delete-account.js'];
   for(const name of required)assert.ok(fs.statSync(path.join(base,name)).size,'Missing deployed endpoint '+name);
-  for(const table of ['collections','collection_mutations','user_card_states'])assert.ok(read(base,'functions/api/auth/delete-account.js').includes("'"+table+"'"));
+  for(const table of ['collections','collection_mutations','user_card_states','user_card_grades'])assert.ok(read(base,'functions/api/auth/delete-account.js').includes("'"+table+"'"));
   assert.ok(read(base,'sw.js').includes("url.pathname.startsWith('/api/')"),'Private API cache boundary missing');
   return {version:catalog.version,registryCards:cards.size,baselineCards:Object.values(baseline).reduce((a,b)=>a+b,0),artistLabels:artists.size,characters:characters.size,shards:byShard};
 }

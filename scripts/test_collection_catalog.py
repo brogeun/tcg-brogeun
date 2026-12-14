@@ -52,8 +52,9 @@ class CharacterClassifierTests(unittest.TestCase):
                 if 'sha256' in entry:
                     self.assertEqual(hashlib.sha256((ROOT / entry['image'][1:]).read_bytes()).hexdigest(), entry['sha256'])
             before = builder.load(target / 'catalog.json')
-            apply(target)
-            stats = apply(target, verify_only=True)
+            applied = apply(target, market_root=ROOT / 'data')
+            stats = apply(target, verify_only=True, market_root=ROOT / 'data')
+            self.assertEqual(applied['version'], stats['version'])
             after = builder.load(target / 'catalog.json')
             artists = {a['id']: a for a in after['artists']}
             self.assertEqual(stats['profiles'], 60)
@@ -63,10 +64,34 @@ class CharacterClassifierTests(unittest.TestCase):
             self.assertIn('오야마', artists['pokemon:OOYAMA']['aliases'])
             self.assertEqual(artists['pokemon:YU NAGABA']['cardCount'], 10)
             self.assertEqual(artists['pokemon:OOYAMA']['pendingImageCount'], 0)
+            tabata = artists['onepiece:Yuki Tabata']
+            self.assertEqual(tabata['cardIds'], [tabata['coverCardId']])
+            self.assertEqual(tabata['coverImage'], '/images/onepiece-official/ST01-012_p7.webp')
+            reviewed = builder.load(target / 'sources/collection-quote-links.json')
+            linked = {c['id']: c['quoteProductId'] for file in (target / 'cards').glob('*.json')
+                      for c in builder.unpack(builder.load(file)) if 'quoteProductId' in c}
+            self.assertEqual(len(linked), len(set(linked.values())))
+            self.assertEqual(len(linked), after['coverage']['quoteProductLinks'])
+            self.assertEqual({linked[k] for k in artists['pokemon:YU NAGABA']['cardIds']},
+                             {'106796'} | {str(n) for n in range(122054, 122063)})
+            self.assertEqual(len(after['curatedArtists']), 60)
+            self.assertEqual(len(set(after['curatedArtists'])), 60)
+            ooyama = artists['pokemon:OOYAMA']
+            self.assertEqual(ooyama['coverName'], '오오야마의 피카츄')
+            self.assertEqual(ooyama['representative'], ooyama['coverCardId'])
+            self.assertEqual(linked[ooyama['coverCardId']], '92150')
+            self.assertEqual(ooyama['coverLanguage'], 'ja')
+            for cid, entry in reviewed.items():
+                self.assertEqual(linked[cid], entry['productId'])
             for nibble in '0123456789abcdef':
                 path = 'keys/' + nibble + '.json'
                 registry = builder.load(target / path)
                 self.assertEqual(registry['version'], after['version'])
+                for cid, new in registry['cards'].items():
+                    self.assertEqual(linked.get(cid), new.get('quoteProductId'))
+                    if cid in linked:
+                        self.assertEqual(new['language'], 'ja')
+                        self.assertFalse(new.get('marketId') or new.get('marketVerified'))
                 for cid, old in builder.load(source / path)['cards'].items():
                     new = registry['cards'][cid]
                     for field in ('game', 'language', 'sourceKey', 'marketVerified', 'marketId', 'canonicalId'):
@@ -77,6 +102,28 @@ class CharacterClassifierTests(unittest.TestCase):
                 self.assertIn(cid, artists['onepiece:' + aid]['cardIds'])
             self.assertNotIn(builder.key('onepiece', 'ja', 'limitless:ja:ST10-010_p2'),
                              artists['onepiece:Peach Momoko']['cardIds'])
+
+    def test_market_links_preserve_exact_japanese_variants_and_exclude_duplicate_claims(self):
+        from apply_collection_artist_credits import quote_links
+        card = dict(id='x', sourceKey='limitless:ja:OP17-001_p2', game='onepiece', language='ja',
+                    artistIds=['artist'], setCode='OP17', sourceOnly=True)
+        row = dict(id='JP:ONEPIECE:OP17-001_p2', officialId='OP17-001_p2', fullId='OP17-001_p2',
+                   setCode='OP17', brand='onepiece', language='ja', kind='card', matchStatus='matched',
+                   productId='321', marketProductId='321')
+        products = [dict(id='321', kind='card', brand='onepiece')]
+
+        def match(cards, rows):
+            return quote_links({c['id']: c for c in cards}, {}, rows, products)
+
+        self.assertEqual(match([card], [row]), {'x': '321'})
+        for change in [dict(matchStatus='ambiguous'), dict(language='en'), dict(fullId='OP17-001'),
+                       dict(marketProductId='322'), dict(setCode='OP18'), dict(officialId='OP17-001')]:
+            self.assertEqual(match([card], [{**row, **change}]), {})
+        self.assertEqual(match([card], [row, row]), {})
+        for change in [dict(sourceKey='OP17-001'), dict(language='en'), dict(canonicalId='y'), dict(retired=True)]:
+            self.assertEqual(match([{**card, **change}], [row]), {})
+        self.assertEqual(match([card, dict(card, id='y', sourceKey='OP17-001_p2')], [row]), {})
+        self.assertEqual(match([card, dict(card, id='y', marketId='321', marketVerified=True)], [row]), {})
 
 if __name__ == '__main__':
     unittest.main()

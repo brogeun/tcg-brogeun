@@ -1,7 +1,7 @@
 /* Private card collections, scoped to the existing Card info collection tab. */
 (function (root) {
   'use strict';
-  const VERSION = '20261030-collections1';
+  const VERSION = '20261214-artist-app2';
   const PAGE_SIZE = 18;
   const MAX_SNAPSHOT = 5000;
   const CATALOG_URL = '/data/collections/catalog.json?v=' + VERSION;
@@ -53,6 +53,7 @@
   let ownershipGeneration = 0;
   let refreshAfterMutation = false;
   const privateControllers = new Set();
+  let directoryReturn = null, dialogTop = 0, layerArmed = false, layerReleasing = null;
   let host = null;
   let modal = null;
   let modalOpener = null;
@@ -61,9 +62,209 @@
   let picker = null;
   const pickerRequests = new Map();
   const hiddenElements = new Map();
+  const GRADES = ['raw','psa9','psa10'];
+  const gradeName = grade => ({raw:'일반',psa9:'PSA 9',psa10:'PSA 10'})[grade];
+  const priceCache = new Map(), priceQueue = [];
+  let activePrices = 0;
+  function quotedProduct(card) {
+    if (card.language !== 'ja') return '';
+    const id = card.marketVerified === true && card.sourceOnly !== true ? card.marketId : card.quoteProductId;
+    return /^[1-9]\d{0,11}$/.test(String(id)) ? String(id) : '';
+  }
+  function normalizeOwnership(value) {
+    const manualGrades = Array.isArray(value.manualGrades) ? GRADES.filter(grade => value.manualGrades.includes(grade)) : (value.manualOwned ? ['raw'] : []);
+    const holdingGrades = Array.isArray(value.holdingGrades) ? value.holdingGrades.filter(h => h && GRADES.includes(h.grade) && Number.isSafeInteger(h.qty) && h.qty > 0) : [];
+    const holdingOwned = holdingGrades.length > 0 || value.holdingOwned === true;
+    const legacyManual = value.legacyManual === true && value.manualOwned === true;
+    const manualOwned = legacyManual || !!manualGrades.length;
+    return {manualGrades,holdingGrades,legacyManual,manualOwned,holdingOwned,owned:holdingOwned || manualOwned,revision:value.revision};
+  }
+  function ownedRows(value) {
+    if (!value) return [];
+    return GRADES.map(grade => {
+      const qty = value.holdingGrades.filter(h => h.grade === grade).reduce((sum,h) => sum + h.qty,0);
+      return {grade,linked:qty > 0,qty:qty || (value.manualGrades.includes(grade) ? 1 : 0)};
+    }).filter(row => row.qty);
+  }
+  function gradePrices(id,data) {
+    if (!data || data.ok !== true || String(data.id) !== id) throw Error('grade product mismatch');
+    const result = {};
+    for (const grade of GRADES) {
+      const q = data.grades?.[grade];
+      if (data.noListingGrades?.includes(grade)) result[grade] = {message:'매물 없음'};
+      else if (!data.unavailableGrades?.includes(grade) && q && Number.isFinite(q.lowest_ask) && q.lowest_ask > 0 && ['KRW','JPY','USD'].includes(q.currency)) {
+        result[grade] = {amount:q.lowest_ask,currency:q.currency,date:Number.isFinite(Date.parse(data.fetchedAt)) ? new Date(Date.parse(data.fetchedAt) + 9*3600000).toISOString().slice(0,10) : '',label:'스니커덩 최저 매물가'};
+      }
+    }
+    return result;
+  }
+  function priceKey(card) {
+    if (card.game === 'pokemon' && !card.sourceOnly && ['en','zh-CN'].includes(card.language)) return card.id;
+    return quotedProduct(card);
+  }
+  async function requestPrices(card) {
+    const product = quotedProduct(card);
+    if (!product) {
+      const [raw,psa10] = await Promise.all(['raw','psa10'].map(grade => overseasQuote(card,grade)));
+      return {raw,psa10};
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(),15000);
+    try {
+      const res = await fetch('/api/card-grades?id=' + product,{credentials:'omit',signal:controller.signal});
+      if (!res.ok) throw Error('price unavailable');
+      return gradePrices(product,await res.json());
+    } finally { clearTimeout(timeout); }
+  }
+  function quoteEntry(card) {
+    const key = priceKey(card);
+    if (!key) return {prices:{}};
+    const previous = priceCache.get(key);
+    if (previous && (previous.pending || previous.until > Date.now())) return previous;
+    if (priceCache.size >= 256) {
+      for (const [oldKey,item] of priceCache) if (!item.pending) { priceCache.delete(oldKey); break; }
+    }
+    const entry = {pending:true};
+    priceCache.set(key,entry);
+    priceQueue.push({card,entry});
+    pumpPrices();
+    return entry;
+  }
+  function pumpPrices() {
+    while (activePrices < 3 && priceQueue.length) {
+      const {card,entry} = priceQueue.shift();
+      const visible = active() && cardState(card.id)?.owned && host?.querySelector('[data-tcc-value="' + card.id + '"]');
+      if (!owner || (!visible && !modal?.querySelector('[data-tcc-detail="' + card.id + '"]'))) {
+        priceCache.delete(priceKey(card));
+        continue;
+      }
+      activePrices++;
+      requestPrices(card).then(prices => { entry.prices = prices; }).catch(() => { entry.failed = true; }).finally(() => {
+        activePrices--;
+        entry.pending = false;
+        entry.until = Date.now() + (entry.failed ? 30000 : 300000);
+        if (active() && owner) paintValues();
+        pumpPrices();
+      });
+    }
+  }
+  function unitPrice(quote) {
+    if (!(quote?.amount > 0)) return null;
+    if (quote.currency === 'KRW') return quote.amount;
+    // The app's offline default rates are not dated market observations.
+    if (root.TCGFX?.getState?.()?.available === false) return null;
+    const won = root.TCGFX?.convert?.(quote.amount,quote.currency);
+    return Number.isFinite(won) && won > 0 ? won : null;
+  }
+  function amountText(amount,currency = 'KRW') {
+    return amount.toLocaleString('ko-KR',{maximumFractionDigits:2}) + (currency === 'KRW' ? '원' : ' ' + currency);
+  }
+  function priceText(entry,grade,qty = 1) {
+    if (entry.pending) return '시세 확인 중';
+    if (entry.failed) return '조회 지연';
+    const quote = entry.prices[grade];
+    if (!quote?.amount) return quote?.message || '시세 미확인';
+    const won = unitPrice(quote);
+    return won ? amountText(won * qty) : amountText(quote.amount * qty,quote.currency);
+  }
+  function paintValues() {
+    if (!owner || !host || !active()) return;
+    let total = 0, priced = 0, unpriced = 0, loading = 0;
+    for (const node of host.querySelectorAll('[data-tcc-value]')) {
+      const card = allCards.get(node.dataset.tccValue);
+      const rows = ownedRows(cardState(card.id));
+      if (!rows.length) { node.textContent = ''; continue; }
+      const entry = quoteEntry(card);
+      node.innerHTML = rows.map(({grade,qty,linked}) => {
+        const quote = entry.prices?.[grade];
+        const won = unitPrice(quote);
+        if (won) { total += won * qty; priced += qty; }
+        else if (entry.pending) loading += qty;
+        else unpriced += qty;
+        const label = gradeName(grade) + (qty > 1 ? ' ×' + qty : '');
+        return '<div class="tcc-amount"><span>' + (linked ? '자산 · ' : '') + label + '</span><strong>' + esc(priceText(entry,grade,qty)) + '</strong></div>';
+      }).join('');
+    }
+    const sum = host.querySelector('[data-tcc-total]');
+    if (sum) {
+      sum.hidden = !priced && !loading && !unpriced;
+      const parts = [priced ? '시세 확인 ' + priced + '장' : '',loading ? '조회 중 ' + loading + '장' : '',unpriced ? '합계 제외 ' + unpriced + '장' : ''].filter(Boolean);
+      sum.innerHTML = '<div><strong>' + (sum.dataset.tccTotal === 'page' ? '이 페이지 보유 시세' : '보유 시세') + '</strong><span>' + parts.join(' · ') + '</span></div><b>' + (priced ? amountText(total) : loading ? '확인 중' : '시세 미확인') + '</b>';
+    }
+    const detail = modal?.querySelector('[data-tcc-detail]');
+    if (detail && cardState(detail.dataset.tccDetail)) {
+      const entry = quoteEntry(allCards.get(detail.dataset.tccDetail));
+      const sources = new Set();
+      for (const line of detail.querySelectorAll('[data-tcc-price]')) {
+        const grade = line.dataset.tccPrice;
+        const quote = entry.prices?.[grade];
+        line.textContent = priceText(entry,grade);
+        line.title = quote?.amount ? [quote.label,quote.date].filter(Boolean).join(' · ') : '';
+        if (line.title) sources.add(line.title);
+      }
+      const note = detail.querySelector('[data-tcc-asof]');
+      if (note) {
+        note.textContent = [...sources].join(' / ');
+        if (entry.failed) note.innerHTML = '<button type="button" class="tcc-button small" data-tcc-retry-price="' + esc(detail.dataset.tccDetail) + '">시세 다시 조회</button>';
+      }
+    }
+  }
+
+  // Only baseline printings have IDs shared with the English and mainland Chinese catalogues.
+  async function overseasQuote(card, grade) {
+    if (card?.game !== 'pokemon' || card.sourceOnly || card.retired ||
+        card.printingStatus === 'provider-locale-unverified' || !['raw','psa10'].includes(grade)) return null;
+    const {language, setCode: code, sourceKey: key, number} = card;
+    if (!number || !key?.startsWith(code + ':')) return null;
+    function quote(amount, currency, stamp, label) {
+      const date = String(stamp || '').slice(0, 10);
+      if (!Number.isFinite(amount) || amount <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+          !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10) !== date) return null;
+      return {amount, currency, date, label};
+    }
+    try {
+      if (language === 'zh-CN' && /^CN-[A-Z0-9-]+$/.test(code)) {
+        const cn = root.ChineseCatalog;
+        if (!cn?.ensureCards || !cn.ensureMarket || !cn.cardQuotes) return null;
+        const set = await cn.ensureCards(code);
+        const row = set.cards.find(r => r.id === key);
+        if (!row || row.number !== number || row.name !== card.nameOriginal ||
+            row.language !== language || row.setCode !== code || !row.variant || !await cn.ensureMarket()) return null;
+        const price = cn.cardQuotes(row)[grade];
+        return Number.isSafeInteger(price?.priceMinor)
+          ? quote(price.priceMinor / 100, 'CNY', price.date, '카드하비 경매 종료가') : null;
+      }
+      const load = root.MarketReferences?.loadSnapshot;
+      if (!load || language !== 'en' || !/^EN-[A-Z0-9-]+$/.test(code)) return null;
+      const id = key.slice(code.length + 1);
+      if (!/^[a-zA-Z0-9-]+$/.test(id)) return null;
+      if (grade === 'psa10') {
+        const set = await load('/data/english-sets/' + code + '.json');
+        if (set.code !== code || set.language !== language || set.brand !== 'pokemon') return null;
+        const rows = set.cards.filter(r => String(r.sourceId) === id);
+        if (rows.length !== 1 || rows[0].number !== number || rows[0].name !== card.nameOriginal) return null;
+        const p = rows[0].psa10;
+        return p?.status === 'available' && p.language === 'en' && p.grade === 'PSA 10' &&
+          p.currency === 'USD' && Number.isSafeInteger(p.sourcePriceCents)
+          ? quote(p.sourcePriceCents / 100, 'USD', p.fetchedAt, 'PriceCharting 참고가') : null;
+      }
+      const manifest = await load('/data/us-market.json');
+      const entry = manifest.sets.find(s => s.code === code);
+      if (entry?.status !== 'mapped' || entry.file !== '/data/us-market/' + code + '.json') return null;
+      const data = await load(entry.file);
+      if (data.setCode !== code || data.language !== language || data.currency !== 'USD' ||
+          data.upstreamMarket !== 'TCGplayer') return null;
+      const row = data.cards?.[id], printings = Object.entries(row?.printings || {});
+      if (!row || row.number !== number || row.name !== card.nameOriginal || printings.length !== 1) return null;
+      const [finish, p] = printings[0];
+      return p?.currency === 'USD' && p.priceKind === 'market_estimate' && p.subTypeName === finish &&
+        p.conditionScope === 'ungraded provider aggregate'
+        ? quote(p.marketPrice, 'USD', row.sourceAsOf || data.sourceAsOf, 'TCGplayer 미감정 참고가') : null;
+    } catch (_) { return null; }
+  }
   const api = {VERSION, norm, filterScope, normalizeCard, sessionChanged};
   root.TCGCollections = api;
-  if (typeof module !== 'undefined' && module.exports) module.exports = {...api,_test:{privateRequest,entityMatches,safeImage,safeSource,spriteInfo,cardPicture,uuid,getOwner:() => owner,getEpoch:() => accountEpoch}};
+  if (typeof module !== 'undefined' && module.exports) module.exports = {...api,_test:{gradePrices,quotedProduct,normalizeOwnership,ownedRows,overseasQuote,privateRequest,entityMatches,safeImage,safeSource,spriteInfo,cardPicture,uuid,getOwner:() => owner,getEpoch:() => accountEpoch}};
   if (typeof document === 'undefined') return;
 
   function active() { return typeof CI_TAB !== 'undefined' && CI_TAB === 'collections'; }
@@ -76,6 +277,7 @@
     owner = next; accountEpoch++; listRun++; detailRun++; ownershipGeneration++;
     privateControllers.forEach(controller => controller.abort()); privateControllers.clear();
     ownership.clear(); ownershipPending.clear(); details.clear(); pickerRequests.clear();
+    priceQueue.length = 0; priceCache.clear();
     state.collections = []; state.detail = null; state.selected = null; state.privateError = ''; state.privateLoading = false; state.busy = false; refreshAfterMutation = false;
     closeModal();
     if (active()) { render(); if (owner && state.tab === 'personal') loadCollections(); else if (owner && state.entity) ensureVisibleOwnership(); }
@@ -165,7 +367,14 @@
   function scopedCards() {
     if (state.tab === 'personal') return state.detail ? state.detail.cardKeys.map(id => allCards.get(id)).filter(Boolean) : [];
     const selectedScope = scope();
-    return selectedScope ? filterScope([...allCards.values()],selectedScope) : [];
+    if (!selectedScope) return [];
+    const cards = filterScope([...allCards.values()],selectedScope);
+    if (selectedScope.type === 'artist') {
+      const coverId = entity().coverCardId;
+      const at = cards.findIndex(card => card.id === coverId);
+      if (at > 0) cards.unshift(...cards.splice(at,1));
+    }
+    return cards;
   }
   function cardState(id) { return ownership.get(id); }
   function shownCards() {
@@ -174,7 +383,7 @@
   }
   function mergeOwnership(map) {
     if (!map || typeof map !== 'object') return;
-    Object.entries(map).forEach(([id,value]) => { if (CARD_KEY.test(id) && value && Number.isSafeInteger(value.revision) && value.revision >= 0) ownership.set(id,{manualOwned:value.manualOwned === true,holdingOwned:value.holdingOwned === true,owned:value.owned === true,revision:value.revision}); });
+    Object.entries(map).forEach(([id,value]) => { if (CARD_KEY.test(id) && value && Number.isSafeInteger(value.revision) && value.revision >= 0) ownership.set(id,normalizeOwnership(value)); });
   }
   async function ensureOwnership(ids) {
     if (!owner) return;
@@ -188,7 +397,7 @@
         if (epoch !== accountEpoch || generation !== ownershipGeneration) throw stale();
         mergeOwnership(payload.ownership);
       }
-      if (active() && epoch === accountEpoch && generation === ownershipGeneration) renderResultArea();
+      if (active() && epoch === accountEpoch && generation === ownershipGeneration) { renderResultArea(); refreshCardDetail(); }
     } catch (error) { if (!error.stale && active()) inform(error.message, 'error'); }
     finally { if (epoch === accountEpoch && generation === ownershipGeneration) needed.forEach(id => ownershipPending.delete(id)); }
   }
@@ -209,7 +418,7 @@
   function ensureVisibleOwnership() {
     if (!owner || !active() || !state.entity || state.loading) return;
     const cards = scopedCards();
-    const ids = state.ownedFilter === 'all' ? shownCards().slice((state.page - 1) * PAGE_SIZE, state.page * PAGE_SIZE).map(card => card.id) : cards.map(card => card.id);
+    const ids = state.ownedFilter === 'all' && !(state.entity.type === 'artist' && cards.length <= 100) ? shownCards().slice((state.page - 1) * PAGE_SIZE, state.page * PAGE_SIZE).map(card => card.id) : cards.map(card => card.id);
     ensureOwnership(ids);
   }
   function normalizeCollection(raw) {
@@ -260,9 +469,39 @@
   function profilePicture(item,alt,classes = '') { const known = item.coverCard || allCards.get(item.coverCardId || item.representative); return cardPicture(known && known.image ? known : {image:cover(item),sprite:item.coverSprite},alt,classes); }
   function entityTile(item,type) {
     const name = entityLabel(item), original = name !== item.name ? item.name : '';
-    return '<button type="button" class="tcc-entity" data-tcc-entity="' + esc(item.id) + '" data-tcc-type="' + type + '"><div class="tcc-cover"><span class="tcc-cover-label">' + (type === 'artist' ? '대표 일러스트' : '캐릭터 카드') + '</span>' + profilePicture(item,name) + '</div><div class="tcc-entity-copy"><strong>' + esc(name) + '</strong><span class="tcc-name-original">' + esc(original) + '</span>' + (item.knownFor ? '<p class="tcc-known">' + esc(item.knownFor) + '</p>' : '') + '<small>' + esc(gameName(item.game)) + ' · ' + (item.cardIds.length ? '카드 모아보기' : '카드 정보 확인 중') + '</small></div></button>';
+    return '<button type="button" class="tcc-entity" data-tcc-entity="' + esc(item.id) + '" data-tcc-type="' + type + '"><div class="tcc-cover"><span class="tcc-cover-label">' + (type === 'artist' ? esc(gameName(item.game)) : '캐릭터 카드') + '</span>' + profilePicture(item,name) + '</div><div class="tcc-entity-copy"><strong>' + esc(name) + '</strong><span class="tcc-name-original">' + esc(original) + '</span>' + (item.knownFor ? '<p class="tcc-known">' + esc(item.knownFor) + '</p>' : '') + '<small>' + (type === 'artist' ? item.cardIds.length.toLocaleString('ko-KR') + '종' : esc(gameName(item.game)) + ' · ' + (item.cardIds.length ? '카드 모아보기' : '카드 정보 확인 중')) + '</small></div></button>';
   }
-  function entityRow(item,type) { const name = entityLabel(item); return '<button type="button" class="tcc-entity-row" data-tcc-entity="' + esc(item.id) + '" data-tcc-type="' + type + '">' + (cover(item) ? profilePicture(item, '') : '<span class="tcc-entity-initial">' + esc(name.slice(0,1)) + '</span>') + '<span><strong>' + esc(name) + '</strong><small>' + esc(item.name !== name ? item.name : item.knownFor || '') + '</small></span>' + badge(item.game) + '</button>'; }
+  function entityRow(item,type) {
+    const name = entityLabel(item);
+    const pending = type === 'artist' && !item.cardIds.length;
+    const subtitle = pending ? '수록 카드 확인 중' : item.name !== name ? item.name : item.knownFor || '';
+    const action = pending ? 'disabled' : 'data-tcc-entity="' + esc(item.id) + '" data-tcc-type="' + type + '"';
+    return '<button type="button" class="tcc-entity-row" ' + action + '>' +
+      (cover(item) ? profilePicture(item,'') : '<span class="tcc-entity-initial">' + esc(name.slice(0,1)) + '</span>') +
+      '<span><strong>' + esc(name) + '</strong><small>' + esc(subtitle) + '</small></span>' + badge(item.game) + '</button>';
+  }
+  let showCurated = false;
+  let initialArtist = '';
+  const ARTIST_SPOTLIGHT = ['pokemon:YU NAGABA','pokemon:OOYAMA','onepiece:Eiichiro Oda','onepiece:Peach Momoko'];
+  function artistDirectory(entries,featured) {
+    const filtered = state.game === 'all' ? entries : entries.filter(item => item.game === state.game);
+    const byId = new Map(filtered.map(item => [item.id,item]));
+    const curated = strings(catalog.curatedArtists).map(id => byId.get(id)).filter(Boolean);
+    const spotlights = ARTIST_SPOTLIGHT.filter(id => curated.some(item => item.id === id));
+    const first = uniq([...spotlights,...featured.map(item => item.id),...curated.map(item => item.id)])
+      .map(id => byId.get(id)).filter(Boolean).slice(0,4);
+    if (!first.length) return message('등록된 대표 작가가 없어요','검색창에 작가 이름을 입력해 보세요.');
+    const expanded = showCurated && curated.length > first.length;
+    const toggle = curated.length > first.length
+      ? '<button type="button" class="tcc-directory-toggle" data-tcc-action="curated" aria-expanded="' + expanded + '">' + (expanded ? '접기' : curated.length + '명 모두 보기') + '</button>' : '';
+    const title = '<div class="tcc-section-head"><h3>대표 작가</h3>' + toggle + '</div>';
+    if (expanded) {
+      const pages = Math.ceil(curated.length/12);
+      state.page = Math.max(1,Math.min(pages,state.page));
+      return title + '<div class="tcc-search-results tcc-curated">' + curated.slice((state.page-1)*12,state.page*12).map(item => entityRow(item,'artist')).join('') + '</div>' + pagesMarkup(pages,'directory');
+    }
+    return title + '<div class="tcc-entity-grid tcc-spotlight">' + first.map(item => entityTile(item,'artist')).join('') + '</div>';
+  }
   function directoryResults() {
     if (!catalog) return '';
     const type = state.tab === 'characters' ? 'character' : 'artist';
@@ -273,8 +512,9 @@
       return '<div class="tcc-section-head"><h3>검색 결과</h3><small>' + matched.length.toLocaleString('ko-KR') + '개</small></div>' + (matched.length ? '<div class="tcc-search-results">' + matched.slice((state.page - 1) * 60,state.page * 60).map(item => entityRow(item,type)).join('') + '</div>' + pagesMarkup(pages,'directory') : message('찾는 ' + (type === 'artist' ? '작가' : '캐릭터') + '가 없어요','한글 또는 영문 이름, 다른 표기로 검색해 보세요.'));
     }
     const featured = strings(catalog[type === 'artist' ? 'featuredArtists' : 'featuredCharacters']).map(id => entries.find(item => item.id === id)).filter(Boolean).filter(item => state.game === 'all' || item.game === state.game);
+    if (type === 'artist') return artistDirectory(entries,featured);
     const games = uniq(featured.map(item => item.game));
-    return games.map(game => '<section><div class="tcc-section-head"><h3>' + esc(gameName(game)) + ' 추천 ' + (type === 'artist' ? '작가' : '캐릭터') + '</h3><small>' + (type === 'artist' ? '그림을 따라 모아보세요' : '좋아하는 캐릭터를 모아보세요') + '</small></div><div class="tcc-entity-grid">' + featured.filter(item => item.game === game).map(item => entityTile(item,type)).join('') + '</div></section>').join('') + '<p class="tcc-note">찾는 ' + (type === 'artist' ? '작가' : '캐릭터') + '가 있다면 위 검색창에서 이름을 입력해 보세요. 카드가 연결되지 않은 검색 결과는 확인된 출처를 안내합니다.</p>';
+    return games.map(game => '<section><div class="tcc-section-head"><h3>' + esc(gameName(game)) + ' 추천 ' + (type === 'artist' ? '작가' : '캐릭터') + '</h3><small>' + (type === 'artist' ? '그림을 따라 모아보세요' : '좋아하는 캐릭터를 모아보세요') + '</small></div><div class="tcc-entity-grid">' + featured.filter(item => item.game === game).map(item => entityTile(item,type)).join('') + '</div></section>').join('') + '<p class="tcc-note">찾는 ' + (type === 'artist' ? '작가' : '캐릭터') + '가 있다면 위 검색창에서 이름을 입력해 보세요.</p>';
   }
   function directory() {
     const type = state.tab === 'characters' ? '캐릭터' : '작가';
@@ -283,26 +523,64 @@
   }
   function message(title,body,action = '') { return '<div class="tcc-message"><strong>' + esc(title) + '</strong><p>' + esc(body) + '</p>' + action + '</div>'; }
   function entityScopeControls(item) {
-    const languages = Object.keys(catalog.shards).filter(key => key.startsWith(item.game + '-')).map(key => key.slice(item.game.length + 1));
+    const declared = state.entity.type === 'artist' ? strings(item.shardKeys) : [];
+    const languages = Object.keys(catalog.shards).filter(key => key.startsWith(item.game + '-') && (!declared.length || declared.includes(key))).map(key => key.slice(item.game.length + 1));
     const canEvolve = strings(item.evolutionIds || item.familyIds).some(id => id !== item.id);
-    return '<div class="tcc-scope"><label>언어 <select data-tcc-language aria-label="카드 언어">' + ['all',...languages].map(language => '<option value="' + esc(language) + '" ' + (state.language === language ? 'selected' : '') + '>' + esc(languageName(language)) + '</option>').join('') + '</select></label>' + (state.entity.type === 'character' && item.game === 'pokemon' ? '<label class="tcc-toggle"><input type="checkbox" data-tcc-mega ' + (state.includeMega ? 'checked' : '') + '>메가 포함</label><label class="tcc-toggle"><input type="checkbox" data-tcc-evolution ' + (state.includeEvolution ? 'checked' : '') + (canEvolve ? '' : ' disabled') + '>진화계열 포함</label>' + (!canEvolve && item.taxonomyStatus !== 'verified' ? '<span>진화계열 정보 확인 중</span>' : '') : '') + '</div>';
+    return '<div class="tcc-scope"><label>언어 <select data-tcc-language aria-label="카드 언어">' + (languages.length === 1 ? languages : ['all',...languages]).map(language => '<option value="' + esc(language) + '" ' + (state.language === language ? 'selected' : '') + '>' + esc(languageName(language)) + '</option>').join('') + '</select></label>' + (state.entity.type === 'character' && item.game === 'pokemon' ? '<label class="tcc-toggle"><input type="checkbox" data-tcc-mega ' + (state.includeMega ? 'checked' : '') + '>메가 포함</label><label class="tcc-toggle"><input type="checkbox" data-tcc-evolution ' + (state.includeEvolution ? 'checked' : '') + (canEvolve ? '' : ' disabled') + '>진화계열 포함</label>' + (!canEvolve && item.taxonomyStatus !== 'verified' ? '<span>진화계열 정보 확인 중</span>' : '') : '') + '</div>';
   }
   function entityDetail() {
     const item = entity(); if (!item) return message('정보를 찾지 못했어요','목록으로 돌아가 다시 선택해 주세요.','<button type="button" class="tcc-button" data-tcc-action="back">목록으로</button>');
     const cards = scopedCards();
-    const source = safeSource(item.sourceUrl);
-    return '<button type="button" class="tcc-button quiet tcc-back" data-tcc-action="back">← ' + (state.entity.type === 'artist' ? '작가별 모음' : '캐릭터별 모음') + '</button><div class="tcc-detail-head">' + (cover(item) ? profilePicture(item,entityLabel(item),'tcc-detail-cover') : '') + '<div class="tcc-detail-copy">' + badge(item.game) + '<h3>' + esc(entityLabel(item)) + '</h3><small>' + esc(entityLabel(item) !== item.name ? item.name : '') + '</small>' + (item.knownFor ? '<p>' + esc(item.knownFor) + '</p>' : '') + '</div><button type="button" class="tcc-button primary" data-tcc-action="save-scope" ' + (state.loading || !cards.length || state.busy ? 'disabled' : '') + '>+ 이 범위로 컬렉션 만들기</button></div>' + (state.loading ? message('카드를 불러오는 중이에요','선택한 게임의 카드 정보를 확인하고 있습니다.') : entityScopeControls(item) + (cards.length ? resultSection() : message('연결된 카드가 아직 없어요','확인된 카드가 연결되면 이곳에서 모아볼 수 있습니다.',source ? '<a class="tcc-button" href="' + esc(source) + '" target="_blank" rel="noopener noreferrer">출처에서 확인 ↗</a>' : '')));
+    if (state.entity.type === 'artist') {
+      const name = entityLabel(item);
+      return '<div class="tcc-artist-profile"><div class="tcc-artist-bar"><button type="button" class="tcc-button quiet tcc-back" data-tcc-action="back">← 작가별 모음</button><button type="button" class="tcc-button small" data-tcc-action="save-scope" ' + (state.loading || !cards.length || state.busy ? 'disabled' : '') + '>+ 컬렉션 만들기</button></div>' +
+        '<div class="tcc-detail-head">' + profilePicture(item,name,'tcc-detail-cover') + '<div class="tcc-detail-copy"><h3>' + esc(name) + '</h3><small>' + esc([gameName(item.game),name !== item.name ? item.name : ''].filter(Boolean).join(' · ')) + '</small></div>' +
+        entityScopeControls(item) + '</div>' + (state.loading ? message('카드를 불러오는 중이에요','') : cards.length ? resultSection() : message('연결된 카드가 아직 없어요','다른 언어를 선택해 보세요.')) + '</div>';
+    }
+    return '<button type="button" class="tcc-button quiet tcc-back" data-tcc-action="back">← ' + (state.entity.type === 'artist' ? '작가별 모음' : '캐릭터별 모음') + '</button><div class="tcc-detail-head">' + (cover(item) ? profilePicture(item,entityLabel(item),'tcc-detail-cover') : '') + '<div class="tcc-detail-copy">' + badge(item.game) + '<h3>' + esc(entityLabel(item)) + '</h3><small>' + esc(entityLabel(item) !== item.name ? item.name : '') + '</small>' + (item.knownFor ? '<p>' + esc(item.knownFor) + '</p>' : '') + '</div><button type="button" class="tcc-button primary" data-tcc-action="save-scope" ' + (state.loading || !cards.length || state.busy ? 'disabled' : '') + '>+ 이 범위로 컬렉션 만들기</button></div>' + (state.loading ? message('카드를 불러오는 중이에요','선택한 게임의 카드 정보를 확인하고 있습니다.') : entityScopeControls(item) + (cards.length ? resultSection() : message('연결된 카드가 아직 없어요','확인된 카드가 연결되면 이곳에서 모아볼 수 있습니다.')));
   }
   function ownedTabs() { return owner ? '<div class="tcc-owned-tabs" aria-label="보유 여부">' + [['all','전체'],['owned','보유'],['missing','미보유']].map(([key,label]) => '<button type="button" data-tcc-owned-filter="' + key + '" aria-pressed="' + (state.ownedFilter === key) + '">' + label + '</button>').join('') + '</div>' : '<button type="button" class="tcc-button quiet small" data-tcc-action="login">로그인하고 보유 표시</button>'; }
   function ownControl(card) {
-    const sourceNote = card.printingStatus === 'provider-locale-unverified' ? '<small class="tcc-source-only">중국어 원문 · 실물 언어와 판본 확인 중</small>' : card.sourceOnly && card.characterDiscoveryVerified !== true ? '<small class="tcc-source-only">판본·자산 연결 확인 중 · 직접 체크 가능</small>' : card.sourceOnly ? '<small class="tcc-source-only">자산 연결 확인 중 · 직접 체크 가능</small>' : '';
-    if (!owner) return sourceNote + '<button type="button" class="tcc-button quiet small" data-tcc-action="login">로그인하고 보유 표시</button>';
-    const value = cardState(card.id);
-    if (!value) return sourceNote + '<label class="tcc-own"><input type="checkbox" disabled>보유 확인 중</label>';
-    return sourceNote + '<div><label class="tcc-own"><input type="checkbox" data-tcc-own="' + esc(card.id) + '" ' + (value.owned ? 'checked' : '') + (state.busy ? ' disabled' : '') + '>' + (value.owned ? '보유 중' : '보유 표시') + '</label>' + (value.holdingOwned ? '<span class="tcc-holding-source">보유자산 연결</span>' : '') + '</div>';
+    const id = esc(card.id), value = cardState(card.id);
+    const note = card.printingStatus === 'provider-locale-unverified' ? '<small class="tcc-source-only">실물 언어와 판본 확인 중</small>' : '';
+    if (!owner) return note + '<button type="button" class="tcc-button quiet small" data-tcc-action="login">로그인하고 수집 체크</button>';
+    if (!value) return note + '<label class="tcc-own"><input type="checkbox" disabled>보유 확인 중</label>';
+    const linked = value.holdingOwned, multiple = value.manualGrades.length > 1;
+    const disabled = state.busy ? ' disabled' : '';
+    const title = esc(card.name + ' ' + card.number);
+    const check = '<label class="tcc-own"><input type="checkbox" data-tcc-own="' + id + '" aria-label="' + title + ' 보유" ' + (value.owned ? 'checked' : '') + (linked || multiple ? ' disabled' : disabled) + '>보유</label>';
+    const selector = linked || multiple
+      ? '<button type="button" class="tcc-edit-grades" data-tcc-card="' + id + '"' + disabled + '>등급 확인</button>'
+      : '<label class="tcc-grade-picker"><span aria-hidden="true">' + gradeName(value.manualGrades[0] || 'raw') + '</span><select data-tcc-grade="' + id + '" aria-label="' + title + ' 보유 등급 선택 시 자동 체크"' + disabled + '>' + GRADES.map(grade => '<option value="' + grade + '"' + (value.manualGrades.includes(grade) ? ' selected' : '') + '>' + gradeName(grade) + '</option>').join('') + '</select></label>';
+    return note + '<div class="tcc-ownership"><div class="tcc-check-line">' + check + selector + '</div>' + (linked && !value.holdingGrades.length ? '<small>보유자산 연결 · 등급 확인 중</small>' : '') + '<div data-tcc-value="' + id + '" aria-live="polite"></div></div>';
   }
+  function gradeControls(card) {
+    if (!owner) return ownControl(card);
+    const value = cardState(card.id);
+    if (!value) return '<p>보유 확인 중</p>';
+    const rows = ownedRows(value);
+    const legacy = value.legacyManual && value.holdingOwned
+      ? '<label class="tcc-grade-option"><input type="checkbox" checked data-tcc-manual="' + esc(card.id) + '" value="legacy"><span>이전 보유 체크<small>등급 미지정 · 자산과 중복 계산하지 않음</small></span></label>' : '';
+    return '<div class="tcc-grade-title">보유 등급 <span>복수 선택 가능</span></div>' +
+      GRADES.map(grade => {
+        const row = rows.find(item => item.grade === grade);
+        const linked = row?.linked;
+        const marked = value.manualGrades.includes(grade);
+        const locked = linked && !marked;
+        return '<label class="tcc-grade-option"><input type="checkbox" data-tcc-manual="' + esc(card.id) + '" value="' + grade + '"' + (row ? ' checked' : '') + (locked || state.busy ? ' disabled' : '') + '><span>' + gradeName(grade) + (linked ? '<small>자산 ' + row.qty + '장' + (marked ? ' · 직접 체크' : '') + '</small>' : '') + '</span><strong data-tcc-price="' + grade + '"></strong></label>';
+      }).join('') + legacy + '<p class="tcc-grade-hint">' + (value.holdingOwned ? '자산 수량을 우선 반영합니다. 직접 체크를 해제해도 등록한 자산은 유지됩니다. ' : '') + '시세는 등급별 1장 기준입니다.</p><div class="tcc-grade-hint" data-tcc-asof></div>';
+  }
+  function refreshCardDetail() {
+    const detail = modal?.querySelector('[data-tcc-detail]');
+    if (!detail) return;
+    const card = allCards.get(detail.dataset.tccDetail);
+    detail.innerHTML = gradeControls(card);
+    paintValues();
+  }
+
   function cardMarkup(card) {
-    return '<article class="tcc-card"><button type="button" class="tcc-card-art" data-tcc-card="' + esc(card.id) + '" aria-label="' + esc(card.name + ' ' + card.number + ' 카드 상세') + '">' + cardPicture(card,card.name) + '</button><div class="tcc-card-body"><strong class="tcc-card-title">' + esc(card.name) + '</strong><p class="tcc-card-meta">' + esc(languageName(card.language)) + ' · ' + esc(card.setCode) + ' · ' + esc(card.number) + (card.rarity ? ' · ' + esc(card.rarity) : '') + '</p><div class="tcc-card-actions">' + ownControl(card) + '<button type="button" class="tcc-button small" data-tcc-add="' + esc(card.id) + '" ' + (state.busy ? 'disabled' : '') + '>+ 컬렉션</button></div>' + (state.tab === 'personal' ? '<button type="button" class="tcc-remove" data-tcc-remove="' + esc(card.id) + '" ' + (state.busy ? 'disabled' : '') + '>이 목록에서 빼기</button>' : '') + '</div></article>';
+    const owned = owner && cardState(card.id)?.owned;
+    return '<article class="tcc-card' + (owned ? ' tcc-collected' : '') + '"><button type="button" class="tcc-card-art" data-tcc-card="' + esc(card.id) + '" aria-label="' + esc(card.name + ' ' + card.number + ' 카드 상세') + '">' + (owned ? '<span class="tcc-owned-mark" aria-hidden="true">✓</span>' : '') + cardPicture(card,card.name) + '</button><div class="tcc-card-body"><strong class="tcc-card-title">' + esc(card.name) + '</strong><p class="tcc-card-meta">' + esc(languageName(card.language)) + ' · ' + esc(card.setCode) + ' · ' + esc(card.number) + (card.rarity ? ' · ' + esc(card.rarity) : '') + '</p><div class="tcc-card-actions">' + ownControl(card) + '<button type="button" class="tcc-button small" data-tcc-add="' + esc(card.id) + '" ' + (state.busy ? 'disabled' : '') + '>+ 컬렉션</button></div>' + (state.tab === 'personal' ? '<button type="button" class="tcc-remove" data-tcc-remove="' + esc(card.id) + '" ' + (state.busy ? 'disabled' : '') + '>이 목록에서 빼기</button>' : '') + '</div></article>';
   }
   function pagesMarkup(pages,kind = 'cards') {
     if (pages <= 1) return '';
@@ -315,8 +593,19 @@
     const area = host.querySelector('#tccResultArea'); if (!area) return;
     const all = scopedCards(), shown = shownCards(), pages = Math.max(1,Math.ceil(shown.length / PAGE_SIZE)); state.page = Math.min(state.page,pages);
     const known = all.filter(card => ownership.has(card.id)), owned = known.filter(card => cardState(card.id).owned).length;
-    const ownerText = owner ? known.length === all.length ? ' · 보유 ' + owned + '종' : ' · 보유 상태 확인 중' : '';
-    area.innerHTML = '<label class="tcc-search" style="max-width:none;margin:0 0 14px"><span aria-hidden="true">⌕</span><input id="tccCardQuery" type="search" aria-label="현재 카드 목록 검색" placeholder="카드 이름 또는 번호 검색" value="' + esc(state.cardQuery) + '"></label><div class="tcc-result-head"><p><strong>' + all.length.toLocaleString('ko-KR') + '종</strong>' + ownerText + (shown.length !== all.length ? ' · ' + shown.length + '종 표시' : '') + '</p>' + ownedTabs() + '</div>' + (shown.length ? '<div class="tcc-card-grid">' + shown.slice((state.page - 1) * PAGE_SIZE,state.page * PAGE_SIZE).map(cardMarkup).join('') + '</div>' + pagesMarkup(pages) : message('조건에 맞는 카드가 없어요','카드 검색 또는 보유 필터를 바꿔보세요.')) + '<p class="tcc-note">보유 표시는 같은 카드가 담긴 다른 컬렉션에도 함께 적용됩니다.</p>';
+    const artist = state.tab === 'artists' && !!state.entity;
+    const progress = owner && artist && all.length && known.length === all.length
+      ? '<div class="tcc-artist-progress"><div><strong>' + owned + ' / ' + all.length + '종 수집</strong><span>' + Math.round(100 * owned / all.length) + '%</span></div><progress value="' + owned + '" max="' + all.length + '" aria-label="현재 언어 수집률"></progress></div>' : '';
+    const ownerText = owner ? known.length === all.length ? ' · 보유 ' + owned + '종' : ' · 확인한 ' + known.length + '종 중 보유 ' + owned + '종' : '';
+    area.innerHTML = progress + '<label class="tcc-search" style="max-width:none;margin:0 0 14px"><span aria-hidden="true">⌕</span><input id="tccCardQuery" type="search" aria-label="현재 카드 목록 검색" placeholder="카드 이름 또는 번호 검색" value="' + esc(state.cardQuery) + '"></label><div class="tcc-result-head"><p><strong>' + (progress ? shown.length.toLocaleString('ko-KR') + '종</strong>' : all.length.toLocaleString('ko-KR') + '종</strong>' + ownerText + (shown.length !== all.length ? ' · ' + shown.length + '종 표시' : '')) + '</p>' + ownedTabs() + '</div>' + (owner ? '<div class="tcc-value-total" data-tcc-total="' + (pages > 1 ? 'page' : 'all') + '" hidden aria-live="polite"></div><p class="tcc-grade-help">보유 체크는 일반 카드로 저장돼요. 등급은 바로 선택할 수 있어요.</p>' : '') + (shown.length ? '<div class="tcc-card-grid">' + shown.slice((state.page - 1) * PAGE_SIZE,state.page * PAGE_SIZE).map(cardMarkup).join('') + '</div>' + pagesMarkup(pages) : message('조건에 맞는 카드가 없어요','카드 검색 또는 보유 필터를 바꿔보세요.')) + '<p class="tcc-note">보유 체크는 컬렉션에만 저장됩니다. 카드 이미지를 누르면 여러 등급을 선택할 수 있습니다. 일본판 시세는 등급별 최저 매물가 기준입니다.</p>';
+    if (artist) {
+      if (progress) area.querySelector('#tccCardQuery').placeholder = '카드 검색';
+      const total = area.querySelector('[data-tcc-total]');
+      const hint = area.querySelector('.tcc-grade-help');
+      if (total) area.querySelector('.tcc-search').before(total);
+      if (hint) hint.remove();
+    }
+    paintValues();
   }
   function collectionTile(item) {
     const detail = details.get(item.id), coverCards = detail ? detail.cardKeys.map(id => allCards.get(id)).filter(Boolean).slice(0,3) : [];
@@ -345,6 +634,7 @@
     let body;
     if (!catalog) body = state.error ? message('컬렉션을 불러오지 못했어요',state.error,'<button type="button" class="tcc-button" data-tcc-action="retry">다시 시도</button>') : message('컬렉션을 준비하는 중이에요','카드와 작가 정보를 확인하고 있습니다.');
     else body = state.tab === 'personal' ? personal() : state.entity ? entityDetail() : directory();
+    host.classList.toggle('tcc-artist-view',state.tab === 'artists' && !!state.entity);
     host.innerHTML = '<div class="tcc-intro"><h2>컬렉션</h2><p>좋아하는 그림과 캐릭터를 따라, 나만의 컬렉션을 만들어 보세요.</p></div><nav class="tcc-tabs" aria-label="컬렉션 메뉴">' + [['artists','작가별 모음'],['characters','캐릭터별 모음'],['personal','나만의 컬렉션']].map(([key,label]) => '<button type="button" data-tcc-tab="' + key + '" aria-pressed="' + (state.tab === key) + '">' + label + '</button>').join('') + '</nav>' + (state.error && catalog ? '<div class="tcc-status error" role="alert">' + esc(state.error) + '</div>' : '') + body;
     renderResultArea();
   }
@@ -355,19 +645,48 @@
   }
   function restoreForeignUI() { document.body.classList.remove('tcc-collections-active'); hiddenElements.forEach((value,node) => { node.hidden = value; }); hiddenElements.clear(); if (host) host.hidden = true; closeModal(); }
   async function show() {
+    if (state.entity || hasDialog()) armCollectionLayer();
     hideForeignUI(); render();
-    try { await ensureCatalog(); if (!active()) return; state.error = ''; render(); if (owner) refreshPrivateViews(); }
+    try {
+      await ensureCatalog();
+      if (!active()) return;
+      state.error = '';
+      const id = initialArtist;
+      initialArtist = '';
+      if (id && state.tab === 'artists' && catalog.artists.some(a => a.id === id && a.cardIds.length)) {
+        await openEntity('artist',id);
+        return;
+      }
+      render();
+      if (owner) refreshPrivateViews();
+    }
     catch (error) { if (active()) { state.error = error.message; render(); } }
   }
   async function openEntity(type,id) {
+    if (!state.entity) directoryReturn = {id,page:state.page,top:root.scrollY || 0};
+    armCollectionLayer();
     state.entity = {type,id};
     const selected = entity(), game = selected && selected.game;
-    const available = game ? Object.keys(catalog.shards).filter(key => key.startsWith(game + '-')).map(key => key.slice(game.length + 1)) : [];
+    const declared = type === 'artist' ? strings(selected?.shardKeys) : [];
+    const available = game ? Object.keys(catalog.shards).filter(key => key.startsWith(game + '-') && (!declared.length || declared.includes(key))).map(key => key.slice(game.length + 1)) : [];
     const coverLanguage = selected && (selected.coverLanguage || selected.coverCard && selected.coverCard.language);
     state.language = available.includes(coverLanguage) ? coverLanguage : available.includes('ja') ? 'ja' : available[0] || 'all';
     state.includeMega = true; state.includeEvolution = false; state.ownedFilter = 'all'; state.cardQuery = ''; state.page = 1; state.loading = true; state.error = '';
     const run = ++viewRun; render();
-    try { const item = entity(); if (!item) throw new Error('선택한 정보를 찾지 못했습니다.'); await ensureGame(item.game,state.language,item); if (run !== viewRun || !active()) return; state.loading = false; render(); ensureVisibleOwnership(); }
+    try {
+      if (!selected) throw new Error('선택한 정보를 찾지 못했습니다.');
+      await ensureGame(selected.game,state.language,selected);
+      if (run !== viewRun || !active()) return;
+      state.loading = false;
+      render();
+      ensureVisibleOwnership();
+      // The loading placeholder can be shorter than the viewport. Position the
+      // artist after the real grid has given the document its scroll height.
+      if (type === 'artist') root.requestAnimationFrame?.(() => {
+        if (run === viewRun && active() && !hasDialog() && state.entity?.id === id)
+          host.querySelector('.tcc-artist-profile')?.scrollIntoView?.({block:'start',behavior:'instant'});
+      });
+    }
     catch (error) { if (run === viewRun && active()) { state.loading = false; state.error = error.message; render(); } }
   }
   function resetScope() { state.page = 1; state.ownedFilter = 'all'; render(); ensureVisibleOwnership(); }
@@ -380,13 +699,26 @@
   }
   function modalHead(title) { return '<div class="tcc-modal-head"><h3 id="tccModalTitle">' + esc(title) + '</h3><button type="button" class="tcc-modal-close" data-tcc-action="close-modal" aria-label="닫기">×</button></div>'; }
   function openModal(html) {
-    if (!modal) { modal = document.createElement('div'); modal.className = 'tcc-modal-overlay'; modal.hidden = true; document.body.append(modal); modal.addEventListener('click',event => { if (event.target === modal) closeModal(); }); modal.addEventListener('click',handleClick); modal.addEventListener('submit',handleSubmit); modal.addEventListener('input',pickerInput); modal.addEventListener('change',pickerChange); }
+    if (!hasDialog()) { dialogTop = root.scrollY || 0; modalOpener = document.activeElement; }
+    armCollectionLayer();
+    if (!modal) { modal = document.createElement('div'); modal.className = 'tcc-modal-overlay'; modal.hidden = true; document.body.append(modal); modal.addEventListener('click',event => { if (event.target === modal) closeModal(); }); modal.addEventListener('click',handleClick); modal.addEventListener('submit',handleSubmit); modal.addEventListener('input',pickerInput); modal.addEventListener('change',event => { if (event.target.hasAttribute('data-tcc-manual')) changeOwned(event.target); else pickerChange(event); }); }
     modalGeneration++; picker = null;
-    modalOpener = document.activeElement;
     modal.innerHTML = '<section class="tcc-modal" role="dialog" aria-modal="true" aria-labelledby="tccModalTitle">' + html + '</section>'; modal.hidden = false;
     modal.querySelector('input,select,button')?.focus();
   }
-  function closeModal() { modalGeneration++; picker = null; if (modal) { modal.hidden = true; modal.innerHTML = ''; } pendingDialog = null; modalOpener?.focus?.(); }
+  function closeModal() {
+    const wasOpen = hasDialog(), top = wasOpen ? dialogTop : null;
+    modalGeneration++; picker = null;
+    if (modal) { modal.hidden = true; modal.innerHTML = ''; }
+    pendingDialog = null;
+    if (wasOpen && active() && inCardInfo()) {
+      modalOpener?.focus?.({preventScroll:true});
+      restoreCollectionScroll(top);
+    }
+    modalOpener = null;
+    // A successful create can switch to a personal collection in this same turn.
+    Promise.resolve().then(() => releaseCollectionLayer(top));
+  }
   function uuid() {
     if (root.crypto && typeof root.crypto.randomUUID === 'function') return root.crypto.randomUUID();
     if (root.crypto && typeof root.crypto.getRandomValues === 'function') {
@@ -598,10 +930,11 @@
   }
   function openCard(id) {
     const card = allCards.get(id); if (!card) return;
-    const source = safeSource(card.detailSourceUrl || card.sourceUrl);
     const artistNames = card.artistIds.map(key => catalog.artists.find(item => item.id === key)).filter(Boolean).map(entityLabel);
-    openModal(modalHead('카드 상세') + '<div class="tcc-card-detail">' + cardPicture(card,card.name) + '<div><h4>' + esc(card.name) + '</h4><small>' + esc(gameName(card.game)) + ' · ' + esc(languageName(card.language)) + '</small><small>' + esc(card.setCode) + ' · ' + esc(card.number) + '</small>' + (artistNames.length ? '<p>일러스트 · ' + esc(artistNames.join(' / ')) + '</p>' : '') + (source ? '<a class="tcc-source" href="' + esc(source) + '" target="_blank" rel="noopener noreferrer">카드 정보 출처 ↗</a>' : '') + (card.marketVerified === true && /^\d+$/.test(String(card.marketId || '')) ? '<a class="tcc-source" href="/price/' + esc(card.marketId) + '">시세 보기 ↗</a>' : '<p>이 판본의 시세 연결은 확인 중입니다.</p>') + '<button type="button" class="tcc-button primary" data-tcc-add="' + esc(id) + '">+ 컬렉션에 추가</button></div></div>');
+    openModal(modalHead('카드 상세') + '<div class="tcc-card-detail">' + cardPicture(card,card.name) + '<div><h4>' + esc(card.name) + '</h4><small>' + esc(gameName(card.game)) + ' · ' + esc(languageName(card.language)) + '</small><small>' + esc(card.setCode) + ' · ' + esc(card.number) + '</small>' + (artistNames.length ? '<p>일러스트 · ' + esc(artistNames.join(' / ')) + '</p>' : '') + '<div data-tcc-detail="' + esc(id) + '">' + gradeControls(card) + '</div><button type="button" class="tcc-button primary" data-tcc-add="' + esc(id) + '">+ 컬렉션에 추가</button></div></div>');
+    paintValues();
   }
+
   function formError(message) { const node = modal && modal.querySelector('#tccFormError'); if (node) { node.textContent = message; node.hidden = false; } else inform(message,'error'); }
   async function mutation(task,onSuccess) {
     if (state.busy || !requireOwner()) return;
@@ -619,16 +952,39 @@
     });
   }
   async function changeOwned(input) {
-    if (!requireOwner()) return;
-    const id = input.dataset.tccOwn, previous = ownership.get(id); if (!previous) return;
-    if (!input.checked && previous.holdingOwned && !previous.manualOwned) { input.checked = true; inform('보유자산에 등록된 카드입니다. 실제 자산은 마이페이지에서 관리할 수 있어요.'); return; }
-    const manualOwned = input.checked;
-    await mutation(() => privateRequest('/collection-ownership',{method:'PUT',body:{cardKey:id,manualOwned,expectedRevision:previous.revision,catalogVersion:catalog.version}}),async payload => {
+    if (!requireOwner() || state.busy) return;
+    const id = input.dataset.tccOwn || input.dataset.tccGrade || input.dataset.tccManual;
+    const previous = cardState(id);
+    if (!previous) return;
+    let manualGrades;
+    if (input.dataset.tccManual) {
+      const grades = new Set(previous.manualGrades);
+      if (input.checked) grades.add(input.value);
+      else grades.delete(input.value);
+      manualGrades = GRADES.filter(grade => grades.has(grade));
+    } else {
+      if (previous.holdingOwned || previous.manualGrades.length > 1) { input.checked = previous.owned; return; }
+      manualGrades = input.dataset.tccGrade ? [input.value] : input.checked ? ['raw'] : [];
+    }
+    if (!manualGrades.every(grade => GRADES.includes(grade))) return;
+    const body = {cardKey:id,manualOwned:!!manualGrades.length,manualGrades,expectedRevision:previous.revision,catalogVersion:catalog.version,mutationId:uuid()};
+    const epoch = accountEpoch;
+    await mutation(async () => {
+      try { return await privateRequest('/collection-ownership',{method:'PUT',body}); }
+      catch (error) {
+        if (!error.stale && error.status === 409 && error.code !== 'catalog_changed') {
+          ownership.delete(id);
+          await ensureOwnership([id]);
+        }
+        throw error;
+      }
+    },async payload => {
       mergeOwnership(payload.ownership);
-      if (payload.ownership && payload.ownership[id] && payload.ownership[id].holdingOwned && !manualOwned) inform('직접 체크는 해제했습니다. 등록된 자산이 있어 보유 표시는 유지됩니다.');
       if (state.tab === 'personal') await loadCollections(state.selected);
     });
+    if (epoch === accountEpoch) refreshCardDetail();
   }
+
   function handleSubmit(event) {
     const form = event.target; if (!form || !pendingDialog) return;
     if (!['tccCreateForm','tccRenameForm','tccAddForm'].includes(form.id)) return;
@@ -655,9 +1011,21 @@
   function handleClick(event) {
     const button = event.target instanceof Element ? event.target.closest('button') : null;
     if (!button || button.disabled) return;
+    if (button.dataset.tccRetryPrice) {
+      const card = allCards.get(button.dataset.tccRetryPrice);
+      if (card && owner) { priceCache.delete(priceKey(card)); paintValues(); }
+      return;
+    }
     if (button.dataset.tccPickerAdd) { addPickerCard(button.dataset.tccPickerAdd); return; }
     if (button.dataset.tccPickerPage && pickerCurrent(picker)) { picker.page = Math.max(1,Number(button.dataset.tccPickerPage)); renderPickerResults(picker); return; }
     if (button.dataset.tccTab) { state.tab = button.dataset.tccTab; state.entity = null; state.query = ''; state.game = 'all'; state.page = 1; state.ownedFilter = 'all'; state.cardQuery = ''; viewRun++; closeModal(); render(); if (state.tab === 'personal' && owner) loadCollections(); return; }
+    if (button.dataset.tccAction === 'curated') {
+      showCurated = !showCurated;
+      state.page = 1;
+      const results = host.querySelector('#tccDirectoryResults');
+      if (results) results.innerHTML = directoryResults();
+      return;
+    }
     if (button.dataset.tccGame) { state.game = button.dataset.tccGame; state.page = 1; render(); return; }
     if (button.dataset.tccEntity) { openEntity(button.dataset.tccType,button.dataset.tccEntity); return; }
     if (button.dataset.tccCollection) { state.ownedFilter = 'all'; state.cardQuery = ''; loadDetail(button.dataset.tccCollection); return; }
@@ -665,11 +1033,11 @@
     if (button.dataset.tccAdd) { openAdd(button.dataset.tccAdd); return; }
     if (button.dataset.tccRemove) { removeItem(button.dataset.tccRemove); return; }
     if (button.dataset.tccOwnedFilter) { state.ownedFilter = button.dataset.tccOwnedFilter; state.page = 1; renderResultArea(); ensureVisibleOwnership(); return; }
-    if (button.dataset.tccPage) { state.page = Math.max(1,Number(button.dataset.tccPage)); if (button.dataset.tccPageKind === 'directory') { const results = host.querySelector('#tccDirectoryResults'); if (results) results.innerHTML = directoryResults(); } else { renderResultArea(); ensureVisibleOwnership(); } return; }
+    if (button.dataset.tccPage) { state.page = Math.max(1,Number(button.dataset.tccPage)); if (button.dataset.tccPageKind === 'directory') { const results = host.querySelector('#tccDirectoryResults'); if (results) { results.innerHTML = directoryResults(); results.scrollIntoView?.({block:'start'}); } } else { renderResultArea(); ensureVisibleOwnership(); host.querySelector('#tccResultArea')?.scrollIntoView?.({block:'start'}); } return; }
     const action = button.dataset.tccAction;
     if (action === 'close-modal') closeModal();
     else if (action === 'login') requireOwner();
-    else if (action === 'back') { state.entity = null; state.loading = false; state.error = ''; state.page = 1; viewRun++; render(); }
+    else if (action === 'back') returnToDirectory();
     else if (action === 'clear-query') { state.query = ''; state.page = 1; render(); host.querySelector('#tccEntityQuery')?.focus(); }
     else if (action === 'retry') { state.error = ''; ensureCatalog(true).then(show).catch(error => { state.error = error.message; render(); }); render(); }
     else if (action === 'new-empty') openCreate();
@@ -693,6 +1061,72 @@
     const placeholder = document.createElement('span'); placeholder.className = 'tcc-placeholder'; placeholder.textContent = '이미지를 불러오지 못했어요';
     (node.closest('.tcc-sprite') || node).replaceWith(placeholder);
   }
+  // A single, same-URL entry keeps a direct collection link in this document.
+  // No account, search term, private card selection or draft goes into history.
+  function inCardInfo() {
+    return document.body.dataset.page === 'cardinfo' && root.location?.hash === '#cardinfo';
+  }
+  function hasDialog() { return !!modal && !modal.hidden; }
+  function armCollectionLayer() {
+    const h = root.history;
+    if (!active() || !inCardInfo() || !h?.pushState || h.state?.tcgSetView || layerReleasing) return;
+    try {
+      if (!h.state?.tcgCollectionLayer) h.pushState({...h.state,tcgCollectionLayer:true},'');
+      layerArmed = true;
+    } catch (_) { layerArmed = false; } // Keep the visible back button usable in restricted views.
+  }
+  function restoreCollectionScroll(top) {
+    if (top == null || !root.requestAnimationFrame) return;
+    const at = viewRun;
+    root.requestAnimationFrame(() => {
+      if (at === viewRun && inCardInfo() && active() && !hasDialog()) root.scrollTo({top,behavior:'instant'});
+    });
+  }
+  function releaseCollectionLayer(top) {
+    if (!layerArmed || (active() && (state.entity || hasDialog()))) return;
+    layerArmed = false;
+    const h = root.history;
+    if (!inCardInfo() || !h?.state?.tcgCollectionLayer || h.state.tcgSetView) return;
+    layerReleasing = {top};
+    h.back();
+  }
+  function returnToDirectory() {
+    const previous = directoryReturn;
+    directoryReturn = null;
+    state.entity = null; state.loading = false; state.error = ''; state.page = previous?.page || 1;
+    viewRun++; render();
+    const trigger = [...host.querySelectorAll('[data-tcc-entity]')].find(el => el.dataset.tccEntity === previous?.id);
+    trigger?.focus?.({preventScroll:true});
+    restoreCollectionScroll(previous?.top);
+    releaseCollectionLayer(previous?.top);
+  }
+  function collectionBack() {
+    if (!inCardInfo() || !active() || document.querySelector('#slidePanel.show, #anyModal.open, .modal-overlay2.show')) return false;
+    if (layerReleasing) return true;
+    if (hasDialog()) { if (!state.busy) closeModal(); return true; }
+    if (!state.entity) return false;
+    returnToDirectory();
+    return true;
+  }
+  function restoreCollectionHistory(next) {
+    const released = layerReleasing;
+    layerReleasing = null;
+    if (!inCardInfo() || next?.tcgSetView) { layerArmed = false; return false; }
+    if (released) {
+      restoreCollectionScroll(released.top);
+      if (state.entity || hasDialog()) armCollectionLayer();
+      return true;
+    }
+    if (!layerArmed || next?.tcgCollectionLayer || !active()) return false;
+    layerArmed = false;
+    if (!collectionBack()) return false;
+    // A dialog over an artist list consumed Back. Keep one step for the artist.
+    if (state.entity || hasDialog()) armCollectionLayer();
+    return true;
+  }
+  api.back = collectionBack;
+  api.restoreHistory = restoreCollectionHistory;
+
   function install() {
     const tabs = document.getElementById('ciTabs'), list = document.getElementById('cardInfoList');
     if (!tabs || !list || typeof renderCardInfo !== 'function' || typeof CI_TAB === 'undefined') return;
@@ -717,7 +1151,7 @@
       if (event.target.hasAttribute('data-tcc-language')) changeLanguage(event.target.value);
       else if (event.target.hasAttribute('data-tcc-mega')) { state.includeMega = event.target.checked; resetScope(); }
       else if (event.target.hasAttribute('data-tcc-evolution')) { state.includeEvolution = event.target.checked; resetScope(); }
-      else if (event.target.hasAttribute('data-tcc-own')) changeOwned(event.target);
+      else if (event.target.hasAttribute('data-tcc-own') || event.target.hasAttribute('data-tcc-grade')) changeOwned(event.target);
     });
     const previousRender = renderCardInfo;
     renderCardInfo = function (...args) { if (active()) { show(); return; } restoreForeignUI(); return previousRender.apply(this,args); };
@@ -735,12 +1169,14 @@
       if (active()) { hideForeignUI(); render(); refreshPrivateViews(); }
     }
     window.addEventListener('hashchange',pageChanged);
+    window.addEventListener('tcg:fx-updated',paintValues);
     window.addEventListener('focus',() => { if (document.body.dataset.page === 'cardinfo' && active()) refreshPrivateViews(); });
     if (typeof MutationObserver !== 'undefined') new MutationObserver(pageChanged).observe(document.body,{attributes:true,attributeFilter:['data-page']});
     if (typeof location !== 'undefined' && location.hash === '#cardinfo') {
       const selectedTab = new URLSearchParams(location.search).get('collection');
       if (['artists','characters','personal'].includes(selectedTab)) {
         CI_TAB = 'collections'; state.tab = selectedTab;
+        if (selectedTab === 'artists') initialArtist = new URLSearchParams(location.search).get('artist') || '';
         tabs.querySelectorAll('.tab').forEach(button => { const selected = button.dataset.ci === 'collections'; button.classList.toggle('active',selected); button.setAttribute('aria-pressed',String(selected)); });
       }
     }

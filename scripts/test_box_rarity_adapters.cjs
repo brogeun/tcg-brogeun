@@ -35,7 +35,9 @@ function setup(kind){
   });
   let code;
   if(kind.id==='ck'){
-    code="let activeSet=fixture,selectedCard=null,page=1,cardQuery='',cardRarities=[],gridScroll=0,focusCardId='',modalRequest=0;const PAGE_SIZE=18,PRODUCT_TYPES={booster:'부스터'};"+
+    ctx.window.addEventListener=()=>{};
+    code=between(source,'  const shops = {','  function loadPrices(')+
+      "let activeSet=fixture,selectedCard=null,page=1,cardQuery='',cardRarities=[],gridScroll=0,focusCardId='',modalRequest=0;const PAGE_SIZE=18,PRODUCT_TYPES={booster:'부스터'};"+
       between(source,'  function gridBody(','  function sourceName(')+between(source,'  function detail(id) {','  async function open(');
   }else if(kind.id==='rf'){
     code="let active=fixture,selected=null,page=1,query='',cardRarities=[],cardScroll=0;const PAGE_SIZE=18;"+between(source,'  function body(){','  async function open(');
@@ -121,4 +123,27 @@ for(const brand of ['pokemon','onepiece'])test(brand+' actual inline openSetGrid
   assert(summary().includes('3 / 3 페이지'));assert.equal(scroll.scrollTop,240);assert.equal(restored.rarities.length,2);
   choose('');choose('unknown');assert(summary().includes('필터 2장'));assert.equal(gridRows(),2);assert(summary().includes('1 / 1 페이지'));
   assert(!nodes.get('ciRarityFilters').innerHTML.includes('known:MUR'));
+});
+
+test('Chiikawa uses shared JPY conversion for singles and the exact graded printing',()=>{
+  const h=setup(kinds.find(k=>k.id==='ck'));
+  h.ctx.window.TCGFX={
+    getState:()=>({available:true}),
+    convert:(amount,currency)=>{assert.equal(currency,'JPY');return Math.floor(amount*8.2257);}
+  };
+  vm.runInContext(`prices={observed:'2026-12-14',cards:{'000':{
+    single:{yen:500,shop:'sq',id:'123',state:'stock'},
+    psa10:{yen:5400,shop:'yahoo',id:'z123',state:'sale',date:'2026-05-24'}
+  }}}`,h.ctx);
+  h.render();
+  const grid=h.ids.get('ckCardGrid').innerHTML;
+  assert.match(grid,/₩4,112/);
+  assert.match(grid,/₩44,418/);
+  assert.equal(grid.split('₩44,418').length,2);
+  vm.runInContext("detail('id0')",h.ctx);
+  assert.match(h.panelHTML(),/PSA 10 거래가/);
+  assert.match(h.panelHTML(),/PSA 9<\/span><b>—/);
+  assert(!h.panelHTML().includes('¥'));
+  h.ctx.window.TCGFX.getState=()=>({available:false});
+  assert.match(vm.runInContext("priceRows('000',true)",h.ctx),/환율 확인 중/);
 });

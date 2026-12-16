@@ -1,7 +1,7 @@
 {
   "id": "730942",
-  "updatedAt": "2026-12-10T08:36:11.015198+00:00",
-  "source": "daily (sales-history 1ea)",
+  "updatedAt": "2026-12-16T09:40:16.785329+00:00",
+  "source": "backfill v2 (sales-chart/used per grade + sales-history vol)",
   "history": [
     {
       "date": "2025-11-27",
@@ -2052,7 +2052,7 @@
     },
     {
       "date": "2026-11-09",
-      "psa10_price": 4806,
+      "psa10_price": 4769,
       "total_vol": 2,
       "total_price": 4800
     },
@@ -2132,95 +2132,167 @@
     {
       "date": "2026-11-21",
       "psa10_price": 4686,
-      "total_vol": 14,
-      "total_price": 4800
+      "total_vol": 26,
+      "total_price": 4799
     },
     {
       "date": "2026-11-22",
       "psa10_price": 4792,
-      "total_vol": 14,
-      "total_price": 4790
+      "total_vol": 9,
+      "total_price": 4699
     },
     {
       "date": "2026-11-23",
       "psa10_price": 4798,
       "psa9_price": 2580,
-      "total_vol": 10,
+      "total_vol": 14,
       "total_price": 4800
     },
     {
       "date": "2026-11-24",
       "psa10_price": 4621,
-      "total_vol": 16,
-      "total_price": 4800,
+      "total_vol": 5,
+      "total_price": 2480,
       "psa9_price": 2480
     },
     {
       "date": "2026-11-25",
-      "total_vol": 2,
-      "total_price": 4799,
+      "total_vol": 3,
+      "total_price": 4444,
       "psa10_price": 7729
     },
     {
       "date": "2026-11-26",
-      "psa10_price": 4600
+      "psa10_price": 4600,
+      "total_vol": 3,
+      "total_price": 4999
     },
     {
       "date": "2026-11-27",
       "psa10_price": 4550,
-      "raw_price": 3299
+      "raw_price": 3299,
+      "total_vol": 1,
+      "total_price": 4600
     },
     {
       "date": "2026-11-28",
       "psa10_price": 4480,
-      "psa9_price": 2900
+      "psa9_price": 2900,
+      "total_vol": 3,
+      "total_price": 4500
     },
     {
       "date": "2026-11-29",
-      "psa10_price": 5585
+      "psa10_price": 5585,
+      "total_vol": 13,
+      "total_price": 4480
     },
     {
       "date": "2026-11-30",
-      "psa10_price": 4442
+      "psa10_price": 4442,
+      "total_vol": 5,
+      "total_price": 4499
     },
     {
       "date": "2026-12-01",
       "psa10_price": 4464,
-      "psa9_price": 2780
+      "psa9_price": 2780,
+      "total_vol": 13,
+      "total_price": 4400
     },
     {
       "date": "2026-12-02",
       "psa10_price": 4565,
-      "psa9_price": 2747
+      "psa9_price": 2747,
+      "total_vol": 8,
+      "total_price": 4450
     },
     {
       "date": "2026-12-03",
-      "psa10_price": 4600
+      "psa10_price": 4600,
+      "total_vol": 21,
+      "total_price": 4500
     },
     {
       "date": "2026-12-04",
-      "psa10_price": 4730
+      "psa10_price": 4730,
+      "total_vol": 2,
+      "total_price": 4600
     },
     {
       "date": "2026-12-05",
-      "psa10_price": 4780
+      "psa10_price": 4780,
+      "total_vol": 6,
+      "total_price": 4700
     },
     {
       "date": "2026-12-06",
-      "psa10_price": 4624
+      "psa10_price": 4624,
+      "total_vol": 1,
+      "total_price": 4780
     },
     {
       "date": "2026-12-07",
-      "psa10_price": 4699
+      "psa10_price": 4699,
+      "total_vol": 4,
+      "total_price": 4700
     },
     {
       "date": "2026-12-08",
-      "psa10_price": 4646
+      "psa10_price": 4646,
+      "total_vol": 2,
+      "total_price": 4700
     },
     {
       "date": "2026-12-09",
-      "psa10_price": 4744,
-      "raw_price": 1000
+      "psa10_price": 4790,
+      "raw_price": 1000,
+      "total_vol": 6,
+      "total_price": 4699
+    },
+    {
+      "date": "2026-12-10",
+      "psa10_price": 4800,
+      "total_vol": 16,
+      "total_price": 4780
+    },
+    {
+      "date": "2026-12-11",
+      "psa10_price": 4819,
+      "total_vol": 2,
+      "total_price": 4800
+    },
+    {
+      "date": "2026-12-12",
+      "psa10_price": 4700,
+      "total_vol": 10,
+      "total_price": 4800
+    },
+    {
+      "date": "2026-12-13",
+      "psa10_price": 4746,
+      "psa9_price": 2599,
+      "total_vol": 4,
+      "total_price": 1730
+    },
+    {
+      "date": "2026-12-14",
+      "psa10_price": 4619,
+      "psa9_price": 2699,
+      "raw_price": 1000,
+      "total_vol": 4,
+      "total_price": 4699
+    },
+    {
+      "date": "2026-12-15",
+      "psa10_price": 4725,
+      "total_vol": 11,
+      "total_price": 4600
+    },
+    {
+      "date": "2026-12-16",
+      "total_vol": 5,
+      "total_price": 4800
     }
   ]
 }

@@ -325,6 +325,45 @@ def prepare_search_catalogue(target):
             'perProductChecksPreservedIn': 'cards-prices.json'}
 
 
+CARD_DETAIL_PART_BYTES = 4 * 1024 * 1024
+
+
+def pack_card_details(target, path, body):
+    """Split UTF-8 bytes only in the disposable deploy copy. Serve them in order."""
+    routing = target.parent / '_routes.json'
+    if (target.name != 'data' or target.parent.name != '_deploy' or
+            not routing.is_file() or routing.is_symlink()):
+        raise ValueError('No safe deploy route for oversized detail data; rows were not removed')
+    routes = json.loads(routing.read_bytes())
+    route = '/data/cards-detail.json'
+    if route not in routes['include']:
+        routes['include'].append(route)
+    if CARD_DETAIL_PART_BYTES > MAX_ASSET_BYTES or len(body) > 32 * CARD_DETAIL_PART_BYTES:
+        raise ValueError('Card detail pack exceeds safe limits; rows were not removed')
+    folder = target / 'cards-detail-parts-v1'
+    folder.mkdir()
+    digest = hashlib.sha256(body).hexdigest()
+    parts = []
+    for offset in range(0, len(body), CARD_DETAIL_PART_BYTES):
+        data = body[offset:offset + CARD_DETAIL_PART_BYTES]
+        checksum = hashlib.sha256(data).hexdigest()
+        dest = folder / (checksum + '.bin')
+        dest.write_bytes(data)
+        parts.append({'sha256': checksum, 'bytes': len(data)})
+    manifest = {'sha256': digest, 'bytes': len(body), 'parts': parts}
+    (folder / 'manifest.json').write_bytes(json.dumps(manifest).encode('utf-8'))
+    reconstructed = hashlib.sha256()
+    for part in parts:
+        reconstructed.update((folder / (part['sha256'] + '.bin')).read_bytes())
+    if reconstructed.hexdigest() != digest:
+        raise ValueError('Card detail reconstruction failed; rows were not removed')
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as handle:
+        handle.write(json.dumps(routes, indent=2).encode('utf-8'))
+    os.replace(handle.name, routing)
+    path.unlink()
+    return len(parts)
+
+
 def compact_card_details(target):
     """Compact only the disposable public detail snapshot without changing its JSON values."""
     path = target / 'cards-detail.json'
@@ -338,9 +377,10 @@ def compact_card_details(target):
         raise ValueError('Public cards-detail.json must contain a cards object')
     body = (json.dumps(payload, ensure_ascii=False, separators=(',', ':'), allow_nan=False) + '\n').encode('utf-8')
     if len(body) > MAX_ASSET_BYTES:
-        raise ValueError('Public cards-detail.json remains too large for Cloudflare Pages: '
-                         + str(len(body)) + ' bytes; maximum ' + str(MAX_ASSET_BYTES)
-                         + '. Detail rows were not removed; deployment must stop.')
+        parts = pack_card_details(target, path, body)
+        return {'cards': len(payload['cards']), 'bytesBefore': len(original),
+                'bytesAfter': len(body), 'parts': parts, 'maximumBytes': MAX_ASSET_BYTES,
+                'valuesPreserved': True, 'originalSourcesModified': False}
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(dir=target, prefix='.cards-detail-public-', suffix='.tmp', delete=False) as handle:

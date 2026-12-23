@@ -203,6 +203,55 @@ class PublicBundleTests(unittest.TestCase):
             self.assertEqual(json.loads(public.read_bytes()), document)
             self.assertEqual((root / 'data/cards-detail.json').read_bytes(), original)
 
+    def test_oversized_details_reassemble_at_original_url(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, _ = self.fixture(folder)
+            deploy = root / '_deploy'
+            routes = deploy / '_routes.json'
+            routes.write_text(json.dumps({'version': 1, 'include': ['/api/*'], 'exclude': []}))
+            payload = {'cards': {'1': {'name': '가나다' * 1100}, '2': {'price': 420}}}
+            source = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf8')
+            (root / 'data/cards-detail.json').write_bytes(source)
+            path = deploy / 'data/cards-detail.json'
+            path.write_bytes(source)
+            with patch.object(bundle, 'MAX_ASSET_BYTES', 4096), patch.object(bundle, 'CARD_DETAIL_PART_BYTES', 2048):
+                result = bundle.compact_card_details(path.parent)
+                bundle.check_limits(deploy)
+            self.assertEqual(result['parts'], 5)
+            self.assertEqual((root / 'data/cards-detail.json').read_bytes(), source)
+            self.assertEqual(json.loads(routes.read_bytes())['include'], ['/api/*', '/data/cards-detail.json'])
+            self.assertFalse(path.exists())
+            middleware = Path(__file__).resolve().parents[1] / 'functions/_middleware.js'
+            (root / 'handler.mjs').write_bytes(middleware.read_bytes())
+            script = r'''
+import {onRequest} from './handler.mjs';
+import {readFileSync} from 'node:fs';
+import {strict as assert} from 'node:assert';
+let defect = '';
+const ASSETS = {async fetch(req) {
+  const path = new URL(req.url).pathname;
+  assert(path.startsWith('/data/cards-detail-parts-v1/'));
+  const data = readFileSync('_deploy' + path);
+  if (defect === 'html') return new Response('<html>', {headers:{'Content-Type':'text/html'}});
+  if (defect === 'corrupt' && path.endsWith('.bin')) data[0] ^= 1;
+  return new Response(data);
+}};
+const get = (method='GET',headers={}) => onRequest({env:{ASSETS},
+  request:new Request('https://example.org/data/cards-detail.json?v=1',{method,headers})});
+const res = await get();
+assert.equal(res.status,200);
+assert.match(res.headers.get('content-type'),/^application\/json/);
+assert.deepEqual(Buffer.from(await res.arrayBuffer()),Buffer.concat([readFileSync('data/cards-detail.json'),Buffer.from([10])]));
+assert.equal((await get('GET',{'If-None-Match':res.headers.get('etag')})).status,304);
+assert.equal((await get('HEAD')).body,null);
+assert.equal((await get('POST')).status,405);
+defect = 'html';
+assert.equal((await get()).status,503);
+defect = 'corrupt';
+assert.equal((await get()).status,503);
+'''
+            subprocess.run(['node', '--input-type=module', '-e', script], cwd=root, check=True)
+
     def test_public_card_details_stop_when_compaction_still_exceeds_the_limit(self):
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder)

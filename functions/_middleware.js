@@ -112,8 +112,69 @@ function vintageImagePack(context, target, setCode, bucket) {
   });
 }
 
+// Only oversized releases route /data/cards-detail.json through this handler.
+// A deployment-local manifest orders immutable byte ranges, including UTF-8 splits.
+async function serveCardDetails(context, url) {
+  const {method, headers: requestHeaders} = context.request;
+  if (!['GET', 'HEAD'].includes(method)) {
+    return new Response('Method not allowed', {status:405, headers:{Allow:'GET, HEAD'}});
+  }
+  const read = async name => {
+    const target = new URL('/data/cards-detail-parts-v1/' + name, url);
+    const request = new Request(target);
+    const response = context.env.ASSETS
+      ? await context.env.ASSETS.fetch(request)
+      : await fetch(request, {cf:{cacheTtl:name === 'manifest.json' ? 0 : 86400}});
+    if (response.status !== 200 || /^text\/html/i.test(response.headers.get('content-type') || '')) {
+      throw Error('Card detail asset missing');
+    }
+    return response;
+  };
+  try {
+    const manifest = await (await read('manifest.json')).json();
+    const validHash = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+    const parts = manifest.parts;
+    if (!validHash(manifest.sha256) || !Array.isArray(parts) || !parts.length ||
+        parts.length > 32 || parts.some(p => !validHash(p.sha256) ||
+          !Number.isInteger(p.bytes) || p.bytes < 1 || p.bytes > 4194304) ||
+        parts.reduce((sum,p) => sum + p.bytes, 0) !== manifest.bytes) {
+      throw Error('Invalid card detail manifest');
+    }
+    const etag = '"' + manifest.sha256 + '"';
+    const headers = {'Content-Type':'application/json; charset=utf-8', ETag:etag,
+      'Cache-Control':'public, max-age=0, must-revalidate', 'X-Content-Type-Options':'nosniff'};
+    if ((requestHeaders.get('If-None-Match') || '').split(',').some(t =>
+      t.trim() === '*' || t.trim().replace(/^W\//, '') === etag)) {
+      return new Response(null, {status:304, headers});
+    }
+    if (method === 'HEAD') return new Response(null, {headers});
+    async function load(part) {
+      const body = await (await read(part.sha256 + '.bin')).arrayBuffer();
+      if (body.byteLength !== part.bytes) throw Error('Incomplete card detail part');
+      const sum = await crypto.subtle.digest('SHA-256', body);
+      const hex = [...new Uint8Array(sum)].map(n => n.toString(16).padStart(2, '0')).join('');
+      if (hex !== part.sha256) throw Error('Invalid card detail part');
+      return new Uint8Array(body);
+    }
+    let first = await load(parts[0]);
+    let index = 0;
+    const stream = new ReadableStream({
+      async pull(controller) {
+        const chunk = index === 0 ? first : await load(parts[index]);
+        first = null;
+        controller.enqueue(chunk);
+        if (++index === parts.length) controller.close();
+      },
+    }, {highWaterMark:0});
+    return new Response(stream, {headers});
+  } catch {
+    return new Response('Card data unavailable', {status:503, headers:{'Cache-Control':'no-store'}});
+  }
+}
+
 export async function onRequest(context) {
   const url = new URL(context.request.url);
+  if (url.pathname === '/data/cards-detail.json') return serveCardDetails(context, url);
 
   if (url.pathname.startsWith('/data/history/')) {
     const match = url.pathname.match(/^\/data\/history\/([1-9][0-9]{0,19})\.json$/);

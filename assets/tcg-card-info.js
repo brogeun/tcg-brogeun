@@ -136,8 +136,26 @@
     async function worker(){while(index<cards.length&&valid()){const i=index++,card=cards[i];try{const result=await lookup(card,valid);if(!valid())return;const element=document.getElementById(detail?'tciDetailPrice':'tciPrice'+i);if(element)element.innerHTML=priceHTML(result,!detail);}catch{if(valid()){const element=document.getElementById(detail?'tciDetailPrice':'tciPrice'+i);if(element)element.innerHTML='<span class="tci-price-empty">가격 확인 지연</span>';}}}}
     await Promise.all(Array.from({length:Math.min(4,cards.length)},worker));
   }
+  function matchesCard(card,query){
+    if(card.distribution){
+      const term=query.trim().normalize('NFKC').toUpperCase();
+      const group=term.match(/^(BT|EX|ST|AD|RB|LM|PB)-?([0-9]{1,2})$/);
+      if(group){
+        const normalizeCode=(series,n)=>series+Number(n);
+        const expected=normalizeCode(group[1],group[2]);
+        if(group[1]==='PB'){
+          return [...card.distribution.matchAll(/\bPB-?(\d+)\b/gi)].some(m=>normalizeCode('PB',m[1])===expected);
+        }
+        const set=card.setCode.match(/^([A-Z]+)(\d+)$/);
+        return !!set&&normalizeCode(set[1],set[2])===expected;
+      }
+      if(/^[A-Z]+\d*-\d{2,3}(?:_P\d+)?$/.test(term))return card.fullCardNumber===term||card.fullId===term;
+    }
+    return textMatch([searchText(card),card.rarity,card.rarityLabel,card.game,card.distribution,card.fullId,card.fullCardNumber,
+      card.game==='digimon'&&card.name==='ロゼモン'?'로제몬 Rosemon':''].join(' '),query);
+  }
   function gridBody(){
-    if(!owns()||!active)return;const cards=active.showRelated?active.relatedCards:active.cards,source=cards.map(card=>card.rarityStatus==='not_applicable'?{...card,rarityNotApplicable:true}:card),rows=(window.CardRarityFilters?.filter(source,rarities)||source).filter(card=>textMatch([searchText(card),card.rarity,card.rarityLabel,card.game,card.distribution,card.fullId,card.fullCardNumber,card.name==='ロゼモン'?'로제몬 Rosemon':''].join(' '),cardQuery)),total=Math.max(1,Math.ceil(rows.length/PAGE_SIZE));cardPage=Math.min(cardPage,total);const visible=rows.slice((cardPage-1)*PAGE_SIZE,cardPage*PAGE_SIZE),grid=document.getElementById('tciCardGrid');if(!grid)return;
+    if(!owns()||!active)return;const cards=active.showRelated?active.relatedCards:active.cards,source=cards.map(card=>card.rarityStatus==='not_applicable'?{...card,rarityNotApplicable:true}:card),rows=(window.CardRarityFilters?.filter(source,rarities)||source).filter(card=>matchesCard(card,cardQuery)),total=Math.max(1,Math.ceil(rows.length/PAGE_SIZE));cardPage=Math.min(cardPage,total);const visible=rows.slice((cardPage-1)*PAGE_SIZE,cardPage*PAGE_SIZE),grid=document.getElementById('tciCardGrid');if(!grid)return;
     grid.innerHTML=visible.map((card,index)=>`<article class="set-card-item tci-card"><button type="button" class="tci-card-open" data-tci-card="${esc(card.id)}" aria-label="${esc(card.name)} ${esc(card.fullCardNumber)} 카드 정보">${art(card,false,index)}<span class="tci-card-number">${esc(numberText(card))}</span><strong>${esc(card.printedName||card.name)}</strong><span class="tci-card-meta">${esc(rarityText(card))}${card.distribution?' · '+esc(card.distribution):''}${card.printedLanguage==='en'?' · 영문판':card.printedLanguage==='zh-Hant'?' · 중국어 번체판':''}${card.distributionEdition==='overseas'?' · 해외 유통판':''}${card.catalogSource==='VERIFIED_RETAILER'?' · 판매점 확인 포일':''}${(active.set.officialCatalogueComplete||active.set.officialMembershipComplete)&&card.catalogSource==='SNKRDUNK'?' · 시장 판본 대조 중':''}${active.viewGame==='nikke'?' · '+esc(GAMES[card.game]||card.game):''}</span></button></article>`).join('')||'<p class="tci-message">조건에 맞는 카드가 없습니다.</p>';
     const count=document.getElementById('tciCardCount');if(count)count.textContent=`${cards.length.toLocaleString()}개 ${active.showRelated?(active.set.relatedLabel||'관련 프로모'):active.set.referenceSetId?'초판 공식 참고 카드':'등록 카드'}${active.total>active.cards.length?' / 총 '+active.total.toLocaleString()+'개':''} · 검색 ${rows.length.toLocaleString()}개`;const navigation=document.getElementById('tciCardPages');if(navigation){navigation.hidden=total<=1;navigation.innerHTML=pager(cardPage,total,'data-tci-page');}const filters=document.getElementById('tciRarityFilters');if(filters)filters.innerHTML=(window.CardRarityFilters?.controlsHtml(source,rarities,{open:filters.querySelector?.('details')?.open===true})||'').replaceAll('data-card-rarity','data-tci-rarity');
   }

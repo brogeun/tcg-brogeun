@@ -386,7 +386,10 @@ test('Digimon printings open outside boxes, keep both arts and never reuse a sib
     ['503018','BT13-057','ロゼモン','R','BT13','VSロイヤルナイツ',['bt13','10068','R','ロゼモン','BT13']],
     ['503902','BT13-057_P1','ロゼモン','R','','PREMIUM HEROINES SET ver.2【PB-23】',['promo-bt20','10107','P-R','ロゼモン(パラレル/PB-23)','PROMO-BT20']]
   ];
-  files.set('/data/digimon-printings.json',{schema:1,language:'ja',game:'digimon',rows});
+  files.set('/data/digimon-printings.json',{schema:1,language:'ja',game:'digimon',rows:[...rows,
+    ['503125','ST25-01','トコモン','C','ST25','スターターデッキ【ST-25】'],
+    ['503905','P-206_P2','デジタルゲートオープン','P','','BANDAI CARD GAMES Fest 25-26 参加賞']
+  ]});
   const yuyuRows=rows.map((r,i)=>{
     const [sourceSetCode,sourceProductId,rarity,name,setCode]=r[6];
     return {sourceSetCode,sourceProductId,rarity,name,setCode,cardNumber:'BT13-057',
@@ -414,4 +417,6 @@ test('Digimon printings open outside boxes, keep both arts and never reuse a sib
   assert.equal(r.api.state().selected,'503902:BT13-057_P1');
   r.action('data-tci-back');const input=r.get('tciCardSearch');input.value='PB-23';r.dispatch('input',input);await tick();
   assert.match(r.get('tciCardGrid').innerHTML,/PB-23/);assert.doesNotMatch(r.get('tciCardGrid').innerHTML,/503018:BT13/);
+  input.value='ST-25';r.dispatch('input',input);await tick();
+  assert.match(r.get('tciCardGrid').innerHTML,/ST25-01/);assert.doesNotMatch(r.get('tciCardGrid').innerHTML,/P-206_P2/);
 });

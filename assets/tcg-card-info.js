@@ -79,7 +79,7 @@
         sets.sort((left,right)=>Number(exact(right))-Number(exact(left)));
       }
       const total=Math.max(1,Math.ceil(sets.length/SET_SIZE)),page=Math.min(pages.get(gameId)||1,total);pages.set(gameId,page);
-      list.innerHTML=seriesFilter(game||{id:gameId})+`<div class="tci-list-note"><strong>${esc(series?boxes.find(box=>box.seriesId===series)?.series:GAMES[gameId])}</strong><span>${sets.length.toLocaleString()}개 박스 · 박스를 선택하면 봉입 카드가 열립니다</span></div>`+sets.slice((page-1)*SET_SIZE,page*SET_SIZE).map((set,index)=>`<button type="button" class="set-tile tci-set" data-tci-set="${esc(set.id)}" data-tci-game="${esc(gameId)}"><span class="tci-cover">${url(set.image)?`<img src="${esc(url(set.image))}" alt="${esc(set.name)} 박스" ${imageLoading(index)} decoding="async">`:`<span class="tci-cover-fallback">박스 이미지 준비 중</span>`}</span><span class="set-tile-body"><span class="set-tile-code">${esc(set.officialCode||set.code||GAMES[set.sourceGame]||'')}</span><span class="set-tile-name">${esc(set.name)}</span><span class="set-tile-meta">${esc(boxCountText(set))}${set.releasedAt&&String(set.releasedAt)>'1900'?' · '+esc(releaseText(set.releasedAt)):''}</span></span></button>`).join('')+(!sets.length?'<p class="tci-message">조건에 맞는 박스가 없습니다.</p>':'')+(total>1?`<nav class="ci-panel-pages tci-pager tci-list-pager" aria-label="박스 페이지">${pager(page,total,'data-tci-set-page')}</nav>`:'');
+      list.innerHTML=(gameId==='digimon'?'<button type="button" class="dg-entry" data-tci-set="DIGIMON-JP" data-tci-game="digimon">전체 판본 · 사진 검색 <span>프로모 · PB 한정판 · 덱 · 부스터</span></button>':'')+seriesFilter(game||{id:gameId})+`<div class="tci-list-note"><strong>${esc(series?boxes.find(box=>box.seriesId===series)?.series:GAMES[gameId])}</strong><span>${sets.length.toLocaleString()}개 박스 · 박스를 선택하면 봉입 카드가 열립니다</span></div>`+sets.slice((page-1)*SET_SIZE,page*SET_SIZE).map((set,index)=>`<button type="button" class="set-tile tci-set" data-tci-set="${esc(set.id)}" data-tci-game="${esc(gameId)}"><span class="tci-cover">${url(set.image)?`<img src="${esc(url(set.image))}" alt="${esc(set.name)} 박스" ${imageLoading(index)} decoding="async">`:`<span class="tci-cover-fallback">박스 이미지 준비 중</span>`}</span><span class="set-tile-body"><span class="set-tile-code">${esc(set.officialCode||set.code||GAMES[set.sourceGame]||'')}</span><span class="set-tile-name">${esc(set.name)}</span><span class="set-tile-meta">${esc(boxCountText(set))}${set.releasedAt&&String(set.releasedAt)>'1900'?' · '+esc(releaseText(set.releasedAt)):''}</span></span></button>`).join('')+(!sets.length?'<p class="tci-message">조건에 맞는 박스가 없습니다.</p>':'')+(total>1?`<nav class="ci-panel-pages tci-pager tci-list-pager" aria-label="박스 페이지">${pager(page,total,'data-tci-set-page')}</nav>`:'');
     }catch{if(token===listToken&&CI_TAB===gameId)list.innerHTML='<p class="tci-message">목록을 불러오지 못했습니다. <button type="button" data-tci-retry-list>다시 시도</button></p>';}
   }
   function owns(token=session){return token===session&&ownTab()&&active?.viewGame===CI_TAB&&modal()?.classList.contains('open')&&!!modal()?.querySelector('[data-tci-shell]');}
@@ -109,7 +109,7 @@
     }
     return value;
   }
-  function coverageText(set){if(set.referenceSetId)return '초판 공식 수록 목록 참고 · 재판별 구성 확인 중';if(set.coverage==='official-edition-unverified')return '재판 자료 미확보 · 현재 등록된 카드';if(releasePending(set))return '출시 예정 · 공식 전체 목록 미공개';if(['released-list-pending','official-not-published','release-pending'].includes(set.coverage))return '발매됨 · 공식 전체 목록 확인 중';if(set.officialCatalogueComplete||set.officialMembershipComplete||set.officialComplete)return `공식 상품 목록 ${Number(set.officialCardCount||set.cardCount).toLocaleString()}종${set.marketSupplementCount?' · 대조 중인 시장 판본 '+Number(set.marketSupplementCount).toLocaleString()+'종':''}`;if(set.coverage==='official-list-unavailable')return '공식 수록 목록 확인 중 · 현재 등록된 카드만 표시';return '수집된 카드 기준, 전체 목록과 다를 수 있습니다';}
+  function coverageText(set){if(set.digi)return '프로모와 재록 포함 · 번호가 같아도 그림과 수록처를 확인하세요';if(set.referenceSetId)return '초판 공식 수록 목록 참고 · 재판별 구성 확인 중';if(set.coverage==='official-edition-unverified')return '재판 자료 미확보 · 현재 등록된 카드';if(releasePending(set))return '출시 예정 · 공식 전체 목록 미공개';if(['released-list-pending','official-not-published','release-pending'].includes(set.coverage))return '발매됨 · 공식 전체 목록 확인 중';if(set.officialCatalogueComplete||set.officialMembershipComplete||set.officialComplete)return `공식 상품 목록 ${Number(set.officialCardCount||set.cardCount).toLocaleString()}종${set.marketSupplementCount?' · 대조 중인 시장 판본 '+Number(set.marketSupplementCount).toLocaleString()+'종':''}`;if(set.coverage==='official-list-unavailable')return '공식 수록 목록 확인 중 · 현재 등록된 카드만 표시';return '수집된 카드 기준, 전체 목록과 다를 수 있습니다';}
   function inventoryNote(set){const states=set.inventoryAuditStates||[];if(set.retailerPrintingCount)return `별도 판매 상품으로 확인한 포일 ${Number(set.retailerPrintingCount).toLocaleString()}종을 ‘실물 판본’에서 볼 수 있습니다. 판매점 실물 자료이며, 제조사 도감과 봉입 집계는 구분합니다.`;return states.includes('explicit_unrepresented_foil')?'제조사 도감이 일반·포일 판본을 별도 항목으로 구분하지 않는 상품입니다. 등록 이미지는 공식 도감 기준입니다.':states.includes('count_components')?'공식 도감의 그림별 등록 항목을 표시합니다. 공시 종류 수와 그림·특전별 항목 수의 집계 범위가 다를 수 있습니다.':'';}
   function priceHTML(result,compactView=true){
     if(window.CardPriceFallback?.render)return window.CardPriceFallback.render(result,{compact:compactView});
@@ -120,6 +120,11 @@
     if(card.catalogSource==='VERIFIED_RETAILER'&&card.priceLookupPolicy==='exact-finish-required')return {status:'none',reason:'exact-finish-quote-unavailable'};
     if(card.distributionEdition==='overseas'&&card.priceLookupPolicy==='exact-region-required')return {status:'none',reason:'exact-region-quote-unavailable'};
     await window.TCGFX?.ready;
+    if(card.game==='digimon'&&card.catalogSource==='OFFICIAL'){
+      const exact=await digiTarget(card);
+      if(!exact||!isCurrent()||!window.CardPriceFallback?.lookup)return {status:'none'};
+      return window.CardPriceFallback.lookup(exact,{isCurrent});
+    }
     if(window.CardPriceFallback?.lookup)return window.CardPriceFallback.lookup(target(card),{snkrProduct:card.snkrProduct,isCurrent});
     const product=card.snkrProduct||{},ask=product.catalogAsk;
     if(product.minPrice>0)return {status:'priced',amount:product.minPrice,currency:product.currency,source:'snkrdunk',sourceUrl:product.url,observedAt:product.priceCheckedAt};
@@ -132,12 +137,12 @@
     await Promise.all(Array.from({length:Math.min(4,cards.length)},worker));
   }
   function gridBody(){
-    if(!owns()||!active)return;const cards=active.showRelated?active.relatedCards:active.cards,source=cards.map(card=>card.rarityStatus==='not_applicable'?{...card,rarityNotApplicable:true}:card),rows=(window.CardRarityFilters?.filter(source,rarities)||source).filter(card=>textMatch([searchText(card),card.rarity,card.rarityLabel,card.game].join(' '),cardQuery)),total=Math.max(1,Math.ceil(rows.length/PAGE_SIZE));cardPage=Math.min(cardPage,total);const visible=rows.slice((cardPage-1)*PAGE_SIZE,cardPage*PAGE_SIZE),grid=document.getElementById('tciCardGrid');if(!grid)return;
-    grid.innerHTML=visible.map((card,index)=>`<article class="set-card-item tci-card"><button type="button" class="tci-card-open" data-tci-card="${esc(card.id)}" aria-label="${esc(card.name)} ${esc(card.fullCardNumber)} 카드 정보">${art(card,false,index)}<span class="tci-card-number">${esc(numberText(card))}</span><strong>${esc(card.printedName||card.name)}</strong><span class="tci-card-meta">${esc(rarityText(card))}${card.printedLanguage==='en'?' · 영문판':card.printedLanguage==='zh-Hant'?' · 중국어 번체판':''}${card.distributionEdition==='overseas'?' · 해외 유통판':''}${card.catalogSource==='VERIFIED_RETAILER'?' · 판매점 확인 포일':''}${(active.set.officialCatalogueComplete||active.set.officialMembershipComplete)&&card.catalogSource==='SNKRDUNK'?' · 시장 판본 대조 중':''}${active.viewGame==='nikke'?' · '+esc(GAMES[card.game]||card.game):''}</span></button></article>`).join('')||'<p class="tci-message">조건에 맞는 카드가 없습니다.</p>';
+    if(!owns()||!active)return;const cards=active.showRelated?active.relatedCards:active.cards,source=cards.map(card=>card.rarityStatus==='not_applicable'?{...card,rarityNotApplicable:true}:card),rows=(window.CardRarityFilters?.filter(source,rarities)||source).filter(card=>textMatch([searchText(card),card.rarity,card.rarityLabel,card.game,card.distribution,card.fullId,card.fullCardNumber,card.name==='ロゼモン'?'로제몬 Rosemon':''].join(' '),cardQuery)),total=Math.max(1,Math.ceil(rows.length/PAGE_SIZE));cardPage=Math.min(cardPage,total);const visible=rows.slice((cardPage-1)*PAGE_SIZE,cardPage*PAGE_SIZE),grid=document.getElementById('tciCardGrid');if(!grid)return;
+    grid.innerHTML=visible.map((card,index)=>`<article class="set-card-item tci-card"><button type="button" class="tci-card-open" data-tci-card="${esc(card.id)}" aria-label="${esc(card.name)} ${esc(card.fullCardNumber)} 카드 정보">${art(card,false,index)}<span class="tci-card-number">${esc(numberText(card))}</span><strong>${esc(card.printedName||card.name)}</strong><span class="tci-card-meta">${esc(rarityText(card))}${card.distribution?' · '+esc(card.distribution):''}${card.printedLanguage==='en'?' · 영문판':card.printedLanguage==='zh-Hant'?' · 중국어 번체판':''}${card.distributionEdition==='overseas'?' · 해외 유통판':''}${card.catalogSource==='VERIFIED_RETAILER'?' · 판매점 확인 포일':''}${(active.set.officialCatalogueComplete||active.set.officialMembershipComplete)&&card.catalogSource==='SNKRDUNK'?' · 시장 판본 대조 중':''}${active.viewGame==='nikke'?' · '+esc(GAMES[card.game]||card.game):''}</span></button></article>`).join('')||'<p class="tci-message">조건에 맞는 카드가 없습니다.</p>';
     const count=document.getElementById('tciCardCount');if(count)count.textContent=`${cards.length.toLocaleString()}개 ${active.showRelated?(active.set.relatedLabel||'관련 프로모'):active.set.referenceSetId?'초판 공식 참고 카드':'등록 카드'}${active.total>active.cards.length?' / 총 '+active.total.toLocaleString()+'개':''} · 검색 ${rows.length.toLocaleString()}개`;const navigation=document.getElementById('tciCardPages');if(navigation){navigation.hidden=total<=1;navigation.innerHTML=pager(cardPage,total,'data-tci-page');}const filters=document.getElementById('tciRarityFilters');if(filters)filters.innerHTML=(window.CardRarityFilters?.controlsHtml(source,rarities,{open:filters.querySelector?.('details')?.open===true})||'').replaceAll('data-card-rarity','data-tci-rarity');
   }
   function gridPanel(){
-    if(!active)return;if(active.previewMode)return previewPanel();selected=null;present(`${header()}<div class="ci-panel-info tci-set-info">${active.box&&url(active.set.image)?`<img class="tci-box-thumbnail" src="${esc(url(active.set.image))}" alt="박스">`:''}<div><span class="tci-brand">${esc(GAMES[active.viewGame])}${active.box?' · '+esc(active.set.series||''):''}</span><h3 id="tciSetTitle">${esc(active.set.name)}</h3><p>${esc(active.set.officialCode||active.set.code||'')} · ${active.set.referenceSetId?'초판 참고 목록':active.box?'수록 카드':'등록된 수록 카드'} · ${esc(coverageText(active.set))}</p></div></div><div class="ci-panel-scroll tci-scroll">${inventoryNote(active.set)?`<p class="tci-message">${esc(inventoryNote(active.set))}</p>`:''}${active.relatedCards?.length?`<div class="tci-inclusion-tabs"><button type="button" class="tci-more" data-tci-inclusion="main" aria-pressed="${!active.showRelated}">상품 등록 카드 ${active.cards.length}</button><button type="button" class="tci-more" data-tci-inclusion="related" aria-pressed="${!!active.showRelated}">${esc(active.set.relatedLabel||'관련 프로모')} ${active.relatedCards.length}</button></div>${active.showRelated?`<p class="tci-message">${active.set.retailerPrintingCount?'판매점 확인 포일은 실물 존재를 확인한 자료이며, 특정 재판의 봉입 근거와 구분합니다.':'공식 상품 목록에 연결된 프로모와 별도 유통판입니다. 각 카드의 유통 구분을 확인해 주세요.'}</p>`:''}`:''}<div id="tciCardCount" class="tci-count"></div><div class="tci-filters"><label>카드 검색<input id="tciCardSearch" type="search" value="${esc(cardQuery)}" placeholder="카드 이름 · 전체 카드 번호"></label></div><div class="tci-rarity-panel"><div id="tciRarityFilters"></div></div><div class="set-card-grid tci-grid" id="tciCardGrid"></div>${active.parts.length?'<button type="button" class="tci-more" data-tci-more>추가 수록 카드 불러오기</button>':''}</div><nav class="ci-panel-pages tci-pager" id="tciCardPages" aria-label="수록 카드 페이지"></nav>`,'tciSetTitle');gridBody();const scroll=modal()?.querySelector('.tci-scroll');if(scroll)scroll.scrollTop=gridScroll;
+    if(!active)return;if(active.previewMode)return previewPanel();selected=null;present(`${header()}<div class="ci-panel-info tci-set-info">${active.box&&url(active.set.image)?`<img class="tci-box-thumbnail" src="${esc(url(active.set.image))}" alt="박스">`:''}<div><span class="tci-brand">${esc(GAMES[active.viewGame])}${active.box?' · '+esc(active.set.series||''):''}</span><h3 id="tciSetTitle">${esc(active.set.name)}</h3><p>${esc(active.set.officialCode||active.set.code||'')} · ${active.set.referenceSetId?'초판 참고 목록':active.box?'수록 카드':'등록된 수록 카드'} · ${esc(coverageText(active.set))}</p></div></div><div class="ci-panel-scroll tci-scroll">${inventoryNote(active.set)?`<p class="tci-message">${esc(inventoryNote(active.set))}</p>`:''}${active.relatedCards?.length?`<div class="tci-inclusion-tabs"><button type="button" class="tci-more" data-tci-inclusion="main" aria-pressed="${!active.showRelated}">상품 등록 카드 ${active.cards.length}</button><button type="button" class="tci-more" data-tci-inclusion="related" aria-pressed="${!!active.showRelated}">${esc(active.set.relatedLabel||'관련 프로모')} ${active.relatedCards.length}</button></div>${active.showRelated?`<p class="tci-message">${active.set.retailerPrintingCount?'판매점 확인 포일은 실물 존재를 확인한 자료이며, 특정 재판의 봉입 근거와 구분합니다.':'공식 상품 목록에 연결된 프로모와 별도 유통판입니다. 각 카드의 유통 구분을 확인해 주세요.'}</p>`:''}`:''}${active.set.digi?digiControls():''}<div id="tciCardCount" class="tci-count"></div><div class="tci-filters"><label>카드 검색<input id="tciCardSearch" type="search" value="${esc(cardQuery)}" placeholder="${active.set.digi?'이름 · 카드 번호 · PB-23 등 수록처':'카드 이름 · 전체 카드 번호'}"></label></div><div class="tci-rarity-panel"><div id="tciRarityFilters"></div></div><div class="set-card-grid tci-grid" id="tciCardGrid"></div>${active.parts.length?'<button type="button" class="tci-more" data-tci-more>추가 수록 카드 불러오기</button>':''}</div><nav class="ci-panel-pages tci-pager" id="tciCardPages" aria-label="수록 카드 페이지"></nav>`,'tciSetTitle');gridBody();const scroll=modal()?.querySelector('.tci-scroll');if(scroll)scroll.scrollTop=gridScroll;
   }
   function previewPanel(){
     if(!active)return;selected=null;
@@ -156,7 +161,7 @@
     if(loaded?.naturalWidth)window.CardArtwork?.remember(card.id,window.CardArtwork?.original(loaded)||window.CardThumbnails?.original(loaded)||loaded.currentSrc||loaded.src);
     const reference=!!active.set.referenceSetId;
     const original=url(reference?card.sourceUrl:card.snkrProduct?.url||card.sourceUrl),language=({'ja':'일본어판','en':'영문판','zh-Hant':'중국어 번체판'})[card.printedLanguage||card.language]||'판본 확인 필요';
-    present(`${header(true)}<div class="ci-panel-scroll tci-scroll"><article class="tci-detail">${art(card,true)}<div class="tci-detail-copy"><span class="tci-brand">${esc(GAMES[card.game]||card.game)} · ${esc(language)}</span><h3 id="tciCardTitle">${esc(card.printedName||card.name)}</h3><p class="tci-detail-number">${esc(numberText(card))}</p><p>${esc(rarityText(card))}${card.distributionEdition==='overseas'?' · 해외 유통판':''}${card.catalogSource==='VERIFIED_RETAILER'?' · 판매점 확인 포일':''} · ${esc(active.set.name)}</p>${window.CardRarityFilters?.evidenceHtml(card)||''}${card.availableFinishes?.length?'<p>제조사 표기: 일반·포일 판본</p>':''}${card.finishVariants?.length?`<div class="tci-finish-links"><p>같은 카드의 포일 판본</p>${card.finishVariants.map(v=>`<button type="button" class="tci-more" data-tci-card="${esc(v.id)}">${esc(v.number)} · ${esc(v.rarity)}</button>`).join('')}</div>`:''}${card.distributionEdition==='overseas'?'<p>해외 유통판 별도 시세 미수집</p>':''}${card.catalogSource==='VERIFIED_RETAILER'?'<p>출처: 카드 라보의 별도 포일 상품 · 판매점 표기 번호·이름 · 포일 별도 시세 미수집</p>':''}${card.raritySourceDisagreement?`<p>희귀도 출처 차이: 판매점 ${esc(card.sourceDeclaredRarity)} · 제조사 도감 ${esc(card.nativeDeclaredRarity)}</p>`:''}${reference?'<p>초판 공식 목록의 참고 카드입니다. 재판 판본과 시세는 확인 중입니다.</p>':'<div class="tci-price-host tci-detail-price" id="tciDetailPrice" aria-live="polite">가격 확인 중…</div>'}${original?`<a class="tci-original" href="${esc(original)}" target="_blank" rel="noopener noreferrer">원문 카드 보기 ↗</a>`:''}<p class="tci-detail-note">판본·희귀도·카드 상태를 함께 확인해 주세요.</p></div></article></div>`,'tciCardTitle');if(!reference)fillPrices([card],true);
+    present(`${header(true)}<div class="ci-panel-scroll tci-scroll"><article class="tci-detail">${art(card,true)}<div class="tci-detail-copy"><span class="tci-brand">${esc(GAMES[card.game]||card.game)} · ${esc(language)}</span><h3 id="tciCardTitle">${esc(card.printedName||card.name)}</h3><p class="tci-detail-number">${esc(numberText(card))}</p><p>${esc(rarityText(card))}${card.distributionEdition==='overseas'?' · 해외 유통판':''}${card.catalogSource==='VERIFIED_RETAILER'?' · 판매점 확인 포일':''} · ${esc(card.distribution||active.set.name)}</p>${card.game==='digimon'&&card.fullCardNumber?'<button id="dgRelated" type="button" class="dg-link">같은 번호의 다른 그림 · 사진 비교</button>':''}${window.CardRarityFilters?.evidenceHtml(card)||''}${card.availableFinishes?.length?'<p>제조사 표기: 일반·포일 판본</p>':''}${card.finishVariants?.length?`<div class="tci-finish-links"><p>같은 카드의 포일 판본</p>${card.finishVariants.map(v=>`<button type="button" class="tci-more" data-tci-card="${esc(v.id)}">${esc(v.number)} · ${esc(v.rarity)}</button>`).join('')}</div>`:''}${card.distributionEdition==='overseas'?'<p>해외 유통판 별도 시세 미수집</p>':''}${card.catalogSource==='VERIFIED_RETAILER'?'<p>출처: 카드 라보의 별도 포일 상품 · 판매점 표기 번호·이름 · 포일 별도 시세 미수집</p>':''}${card.raritySourceDisagreement?`<p>희귀도 출처 차이: 판매점 ${esc(card.sourceDeclaredRarity)} · 제조사 도감 ${esc(card.nativeDeclaredRarity)}</p>`:''}${reference?'<p>초판 공식 목록의 참고 카드입니다. 재판 판본과 시세는 확인 중입니다.</p>':'<div class="tci-price-host tci-detail-price" id="tciDetailPrice" aria-live="polite">가격 확인 중…</div>'}${original?`<a class="tci-original" href="${esc(original)}" target="_blank" rel="noopener noreferrer">원문 카드 보기 ↗</a>`:''}<p class="tci-detail-note">판본·희귀도·카드 상태를 함께 확인해 주세요.</p></div></article></div>`,'tciCardTitle');if(!reference)fillPrices([card],true);
   }
   function prepareSet(data,game,set){
     if(data&&Object.hasOwn(data,'bundleVersion')){const key=String(set.id);if(data.schemaVersion!==1||data.bundleVersion!==1||data.game!==game||!data.sets||typeof data.sets!=='object'||Array.isArray(data.sets)||['__proto__','prototype','constructor'].includes(key)||!Object.hasOwn(data.sets,key))throw Error('Invalid catalogue bundle');data=data.sets[key];}
@@ -165,7 +170,113 @@
     for(const part of data.shards||[])if(!dataPath(part)||!part.startsWith('/data/tcg-card-info/'+game+'/'))throw Error('Invalid set part');
     return {viewGame:game,set:{...set,...data.set},cards:data.cards.slice(),parts:[...(data.shards||[])],total:set.cardCount||data.cards.length};
   }
+  // This view is independent of box membership. Promo/event distributions must
+  // never be inserted into packs whose printed number happens to match.
+  const DIGI='DIGIMON-JP';
+  let digiPending;
+  function digiIndex(){
+    if(!digiPending)digiPending=fetch('/data/digimon-printings.json',{cache:'no-cache'})
+      .then(r=>{if(!r.ok)throw Error('Digimon index');return r.json();})
+      .then(data=>{
+        if(data.schema!==1||data.game!=='digimon'||data.language!=='ja'||!Array.isArray(data.rows))throw Error('Wrong index');
+        const all=[],byKey=new Map(),byNumber=new Map();
+        for(const [pid,art,name,rarity,setCode,release,link] of data.rows){
+          const [num,alt]=art.split('_'),id=pid+':'+art;
+          if(!/^503\d{3}$/.test(pid)||!/^(?:[A-Z0-9]+-[A-Z0-9]+|TOKEN)(?:_P\d+)?$/.test(art)||byKey.has(id))throw Error('Invalid Digimon identity');
+          const row={id,game:'digimon',language:'ja',catalogSource:'OFFICIAL',officialProductId:pid,officialCardId:art,
+            fullId:art,fullCardNumber:num,variant:alt?'_'+alt:'base',setCode,rarity,name,
+            rarityLabel:rarity+' · '+(alt?'별도 일러스트 '+alt:'기본 일러스트'),
+            sourcePackTitle:release,distribution:release,shopLink:link,
+            image:'https://digimoncard.com/images/cardlist/card/'+art+'.png?04',
+            sourceUrl:'https://digimoncard.com/cards/?search=true&category='+pid+'&card_no='+encodeURIComponent(num)+'#'+art};
+          byKey.set(id,row);all.push(row);
+          if(!byNumber.has(num))byNumber.set(num,[]);
+          byNumber.get(num).push(row);
+        }
+        return {all,byKey,byNumber};
+      }).catch(error=>{digiPending=null;throw error;});
+    return digiPending;
+  }
+  async function digiTarget(card){
+    const idx=await digiIndex(),key=card.officialProductId+':'+card.officialCardId;
+    const row=idx.byKey.get(key);
+    if(!row||row.fullCardNumber!==card.fullCardNumber||row.rarity!==card.rarity||row.name!==card.name||
+       row.image.split('?')[0]!==String(card.image).split('?')[0])return null;
+    let original=card;
+    if(card.distribution){
+      const catalog=(await ensureManifest()).games.find(g=>g.id==='digimon');
+      for(const set of catalog.sets.filter(s=>s.officialProductId===row.officialProductId)){
+        const part=prepareSet(await json(set.file),'digimon',set);
+        const found=part.cards.find(c=>c.officialCardId===row.officialCardId&&c.fullCardNumber===row.fullCardNumber);
+        if(found){original=found;break;}
+      }
+    }
+    const product=officialBinding(original)?{...original.snkrProduct,requiresRaw:true}:null;
+    return {...row,snkrProduct:product,snkrdunkId:product?.id,grade:'raw',fullNumber:row.fullCardNumber,
+      digimonPrinting:key,brand:'digimon'};
+  }
+  async function openPrintings(cardId='',query=''){
+    invalidate();cancelOld();selectTab('digimon');const token=++session;
+    opener=document.activeElement;cardPage=1;cardQuery=query;rarities=[];gridScroll=0;
+    active={viewGame:'digimon',set:{id:DIGI,name:'일본판 전체 판본'},cards:[],parts:[],total:0};
+    present(header()+'<h3 class="tci-message" id="tciSetTitle">공식 판본을 불러오는 중…</h3>','tciSetTitle');
+    try{
+      const idx=await digiIndex();
+      if(!owns(token))return;
+      active.cards=active.all=idx.all;active.total=idx.all.length;active.set.digi=true;
+      if(cardId&&idx.byKey.has(cardId))cardQuery=idx.byKey.get(cardId).fullCardNumber;
+      gridPanel();
+      if(cardId&&idx.byKey.has(cardId))detail(cardId);
+    }catch{
+      if(owns(token))present(header()+'<h3 id="tciSetTitle" class="tci-message">판본을 불러오지 못했습니다.</h3><button type="button" class="tci-more" data-tci-set="'+DIGI+'">다시 시도</button>','tciSetTitle');
+    }
+  }
+  function digiControls(){
+    return '<div class="dg-control"><label>사진으로 판본 비교<input type="file" accept="image/*" id="dgPhoto"></label><button type="button" id="dgClear">전체 보기</button><p id="dgStatus" role="status">카드 앞면을 선택하거나 아래에 번호·상품명을 입력하세요. 사진은 기기에서만 처리됩니다.</p></div>';
+  }
+  let photoSequence=0;
+  async function comparePhoto(file){
+    const token=session,seq=++photoSequence,status=document.getElementById('dgStatus');
+    const current=()=>seq===photoSequence&&owns(token)&&status?.isConnected&&!selected;
+    if(!file||!status)return;
+    active.cards=active.all;cardPage=1;rarities=[];gridBody();
+    status.textContent='카드 테두리와 번호를 읽는 중…';
+    try{
+      const [photo,idx]=await Promise.all([import('/assets/digimon-photo.mjs?v=1'),digiIndex()]);
+      if(!window.CenteringGeometry)await import('/assets/centering-geometry.js?v=20261108-card-boundary1');
+      if(!current())return;
+      const query=cardQuery.trim().normalize('NFKC').toUpperCase();
+      const pixels=await photo.pixels(file);
+      if(!current())return;
+      const analysis=photo.analyze(pixels,window.CenteringGeometry,idx.byNumber.keys());
+      const numbers=idx.byNumber.has(query)?[query]:analysis.numbers.slice(0,3).map(([n])=>n);
+      if(!numbers.length||!analysis.views.length)throw Error('번호를 읽기 어렵습니다. 번호를 입력하고 사진을 다시 선택해 주세요.');
+      const candidates=numbers.flatMap(n=>idx.byNumber.get(n));
+      status.textContent='공식 그림을 대조하는 중…';
+      const ranked=await photo.rank(analysis.views,candidates,current);
+      if(!current())return;
+      active.cards=ranked.map(r=>r.card);
+      cardQuery='';cardPage=1;rarities=[];document.getElementById('tciCardSearch').value='';
+      const ok=ranked.every(r=>Number.isFinite(r.score))&&ranked[0].score<.67&&
+        ranked.length>1&&ranked[1].score-ranked[0].score>.085;
+      status.textContent=(ok?'그림이 가장 가까운 후보 · '+ranked[0].card.fullId+' · '+ranked[0].card.distribution:
+        '판본 미확정 · 그림과 수록처를 직접 비교해 주세요.')+' · 카드를 선택하면 해당 판본의 가격을 확인합니다.';
+      gridBody();
+    }catch(e){
+      if(current())status.textContent=e.message.startsWith('번호를')?e.message:'사진 비교를 완료하지 못했습니다. 번호로 검색해 주세요.';
+    }
+  }
+  document.addEventListener('change',e=>{
+    if(e.target?.id==='dgPhoto'&&active?.set.digi){
+      const file=e.target.files?.[0];e.target.value='';if(file)comparePhoto(file);
+    }
+  });
+  document.addEventListener('click',e=>{
+    if(e.target?.id==='dgClear')openPrintings();
+    else if(e.target?.id==='dgRelated'&&selected?.game==='digimon')openPrintings('',selected.fullCardNumber);
+  });
   async function open(game,setId,cardId=''){
+    if(game==='digimon'&&setId===DIGI)return openPrintings(cardId,cardId?'':(typeof CI_QUERY==='string'?CI_QUERY:''));
     if(String(setId).startsWith('BOX:'))return openBox(game,setId,cardId);
     if(!isOwn(game))return;invalidate();cancelOld();selectTab(game);const token=++session;opener=document.activeElement;cardPage=1;cardQuery='';rarities=[];gridScroll=0;
     active={viewGame:game,set:{name:GAMES[game]},cards:[],parts:[],total:0};present(`${header()}<h3 class="tci-message" id="tciSetTitle">수록 카드를 불러오는 중…</h3>`,'tciSetTitle');
@@ -198,14 +309,25 @@
     const button=event.target?.closest?.('[data-tci-rarity-close],[data-tci-rarity],[data-tci-preview],[data-tci-inclusion],[data-tci-set],[data-tci-card],[data-tci-page],[data-tci-set-page],[data-tci-back],[data-tci-close],[data-tci-expand],[data-tci-share],[data-tci-more],[data-tci-retry-list]');if(!button||button.disabled)return;event.preventDefault();event.stopImmediatePropagation();
     if(button.hasAttribute('data-tci-rarity-close')){const picker=button.closest('details');if(picker){picker.open=false;picker.querySelector('summary')?.focus({preventScroll:true});}}else if(button.hasAttribute('data-tci-rarity')){if(!owns()||!active)return;const key=button.dataset.tciRarity;rarities=!key?[]:rarities.includes(key)?rarities.filter(value=>value!==key):[...rarities,key];cardPage=1;gridScroll=0;gridBody();const scroll=modal()?.querySelector('.tci-scroll');if(scroll)scroll.scrollTop=0;[...(document.getElementById('tciRarityFilters')?.querySelectorAll('[data-tci-rarity]')||[])].find(item=>item.dataset.tciRarity===key)?.focus({preventScroll:true});}else if(button.hasAttribute('data-tci-preview'))previewDetail(Number(button.dataset.tciPreview));else if(button.dataset.tciInclusion){active.showRelated=button.dataset.tciInclusion==='related';rarities=[];cardQuery='';cardPage=1;gridScroll=0;gridPanel();}else if(button.dataset.tciSet)open(button.dataset.tciGame||CI_TAB,button.dataset.tciSet);else if(button.dataset.tciCard)detail(button.dataset.tciCard);else if(button.dataset.tciPage){cardPage=Math.max(1,Number(button.dataset.tciPage)||1);gridScroll=0;active.previewMode?previewPanel():gridBody();const scroll=modal()?.querySelector('.tci-scroll');if(scroll)scroll.scrollTop=0;}else if(button.dataset.tciSetPage){pages.set(CI_TAB,Math.max(1,Number(button.dataset.tciSetPage)||1));render();}else if(button.hasAttribute('data-tci-back'))gridPanel();else if(button.hasAttribute('data-tci-close'))close();else if(button.hasAttribute('data-tci-expand'))modal()?.classList.toggle('ci-expanded');else if(button.hasAttribute('data-tci-share'))share();else if(button.hasAttribute('data-tci-more'))more();else render();
   },true);
-  document.addEventListener('input',event=>{if(event.target?.id==='tciCardSearch'&&!event.isComposing){cardQuery=event.target.value;cardPage=1;gridBody();}});
+  function filterCards(event){
+    if(!active||event.target?.id!=='tciCardSearch'||(event.type==='input'&&event.isComposing))return;
+    cardQuery=event.target.value;cardPage=1;
+    if(active.set.digi){
+      ++photoSequence;
+      active.cards=active.all;
+      const label=document.getElementById('dgStatus');
+      if(label)label.textContent='입력한 조건으로 전체 판본을 검색합니다.';
+    }
+    gridBody();
+  }
+  document.addEventListener('input',filterCards);
+  document.addEventListener('compositionend',filterCards);
   document.addEventListener('error',event=>{const img=event.target;if(!img?.dataset?.tciFallback)return;if(window.CardThumbnails&&window.CardThumbnails.original(img)!==(img.getAttribute('src')||img.src))return;const fallback=window.CardArtwork?.imageURL(img.dataset.tciFallback)||url(img.dataset.tciFallback);delete img.dataset.tciFallback;
     if(fallback){
       const src=img.closest?.('.tci-grid') && window.CardArtwork?.gridURL(fallback) || fallback;
       if(src!==fallback)img.dataset.artworkOriginal=fallback;
       img.src=src;
     }},true);
-  document.addEventListener('compositionend',event=>{if(event.target?.id==='tciCardSearch'){cardQuery=event.target.value;cardPage=1;gridBody();}});
   document.addEventListener('change',event=>{if(event.target?.id==='tciSeries'&&ownTab()){seriesState.set(CI_TAB,event.target.value);pages.set(CI_TAB,1);render();}});
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&owns()){event.preventDefault();event.stopImmediatePropagation();close();}},true);
   window.addEventListener('hashchange',()=>{if(location.hash!=='#cardinfo'&&active)close();});

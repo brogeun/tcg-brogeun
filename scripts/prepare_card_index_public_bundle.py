@@ -427,6 +427,9 @@ def main():
             parser.error('Refuse a source cache outside the generated deploy copy')
         shutil.rmtree(cache)
         removed.append(cache.name + '/')
+    if (root / "data/official-card-contents/digimon.json.gz").is_file():
+        from build_digimon_printings import build as build_digimon_printings
+        build_digimon_printings(target)
     catalogue = prepare_search_catalogue(target)
     card_details = compact_card_details(target)
     card_info = pack_card_info(target)

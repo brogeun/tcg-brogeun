@@ -69,3 +69,17 @@
     max-width:min(100%,280px) !important;
   }
 }
+
+.dg-entry,.dg-link,.dg-control label,.dg-control button {
+  background:#edf7f6;color:#135e59;border:1px solid #badad5;border-radius:10px;
+  min-height:44px;padding:10px 14px;font:inherit;font-size:13px;font-weight:650;cursor:pointer;
+}
+.dg-entry{grid-column:1/-1;text-align:left;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px}
+.dg-entry span{font-size:12px;font-weight:400}
+.dg-control{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.dg-control label{position:relative;display:flex;align-items:center;overflow:hidden;background:#165e5b;color:white}
+.dg-control label:focus-within{outline:2px solid #134746;outline-offset:2px}
+.dg-control input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
+.dg-control p{flex:1 1 270px;color:#405d5d;font-size:12px;line-height:1.6;margin:0;overflow-wrap:anywhere}
+.dg-link{margin-top:8px}
+.tci-grid .tci-card-meta{overflow-wrap:anywhere}

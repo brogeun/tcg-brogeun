@@ -17,6 +17,11 @@ function failure(status) {
 }
 
 function allowed(url) {
+  if(url.hostname==='digimoncard.com'){
+    return url.origin==='https://digimoncard.com'&&!url.username&&!url.password&&
+      /^\/images\/cardlist\/card\/(?:[A-Z0-9]{1,12}-[A-Z0-9]{1,8}|TOKEN)(?:_P\d{1,3})?\.png$/.test(url.pathname)&&
+      (url.search===''||url.search==='?04');
+  }
   return url.protocol === 'https:' && !url.username && !url.password &&
     (!url.port || url.port === '443') && ALLOWED_HOSTS.has(url.hostname.toLowerCase()) &&
     (url.hostname !== 'www.onepiece-cardgame.com' || /^\/images\/cardlist\/card\/[A-Za-z0-9_-]{1,100}\.png$/.test(url.pathname));
@@ -82,7 +87,7 @@ async function proxyImage(request, parameter) {
         redirect: 'manual', signal: controller.signal,
         headers: { 'User-Agent': 'Mozilla/5.0 (compatible; tcghub/1.0)',
           'Accept': 'image/avif,image/webp,image/png,image/jpeg,image/gif',
-          'Accept-Language': 'ja,en;q=0.8', 'Referer': current.hostname==='www.onepiece-cardgame.com'?'https://www.onepiece-cardgame.com/':REFERER },
+          'Accept-Language': 'ja,en;q=0.8', 'Referer': current.hostname==='digimoncard.com'?'https://digimoncard.com/':current.hostname==='www.onepiece-cardgame.com'?'https://www.onepiece-cardgame.com/':REFERER },
       });
       if (REDIRECTS.has(upstream.status)) {
         const location = upstream.headers.get('Location');

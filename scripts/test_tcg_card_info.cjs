@@ -379,3 +379,50 @@ test('prioritizes the opening rows on each box and card page and defers later ph
   r.action('data-tci-page','2');
   verify('tciCardGrid',6);
 });
+
+test('Digimon printings open outside boxes, keep both arts and never reuse a sibling quote',async()=>{
+  const {files}=fixture(),api=require('../assets/card-price-fallback.js');
+  const rows=[
+    ['503018','BT13-057','ロゼモン','R','BT13','VSロイヤルナイツ',['bt13','10068','R','ロゼモン','BT13']],
+    ['503902','BT13-057_P1','ロゼモン','R','','PREMIUM HEROINES SET ver.2【PB-23】',['promo-bt20','10107','P-R','ロゼモン(パラレル/PB-23)','PROMO-BT20']]
+  ];
+  files.set('/data/digimon-printings.json',{schema:1,language:'ja',game:'digimon',rows:[...rows,
+    ['503125','ST25-01','トコモン','C','ST25','スターターデッキ【ST-25】'],
+    ['503209','LM-063','エンデュランス・トレーニング','P','LM09','DISTANCIA CERO【LM-09】'],
+    ['503209','ST22-13_P1','グランゲイルモン','SR','LM09','DISTANCIA CERO【LM-09】'],
+    ['503905','P-206_P2','デジタルゲートオープン','P','','BANDAI CARD GAMES Fest 25-26 参加賞']
+  ]});
+  const yuyuRows=rows.map((r,i)=>{
+    const [sourceSetCode,sourceProductId,rarity,name,setCode]=r[6];
+    return {sourceSetCode,sourceProductId,rarity,name,setCode,cardNumber:'BT13-057',
+      id:'yuyutei:digi:'+sourceSetCode+':'+sourceProductId,game:'digimon',language:'ja',grade:'raw',
+      currency:'JPY',priceKind:'asking',price:i?780:120,sourceAsOf:'2026-11-09T15:25:34Z'};
+  });
+  const r=runtime(files,{lookup:t=>api.resolve(t,{yuyuRows})});
+  r.tab('digimon');await tick();assert.match(r.get('cardInfoList').innerHTML,/DIGIMON-JP/);
+  await r.api.open('digimon','DIGIMON-JP');
+  assert.match(r.get('tciCardGrid').innerHTML,/BT13-057_P1/);
+  assert.match(r.get('tciCardGrid').innerHTML,/503018:BT13-057"/);
+  r.api.detail('503902:BT13-057_P1');await tick();
+  assert.match(r.get('anyModal').innerHTML,/PB-23/);assert.match(r.get('tciDetailPrice').innerHTML,/JPY 780/);
+  const t=r.quoteTargets.at(-1);
+  assert.equal(api.resolve(t,{yuyuRows:yuyuRows.slice(0,1)}).status,'none');
+  for(const diff of [{name:'ロゼモン'},{sourceProductId:'10068'},{sourceSetCode:'bt13'},{rarity:'R'},{language:'en'}])
+    assert.equal(api.resolve(t,{yuyuRows:[{...yuyuRows[1],...diff}]}).status,'none');
+  assert.equal(api.resolve({...t,officialCardId:'BT13-057'},{yuyuRows}).status,'none');
+  assert.ok(api.resolve(t,{yuyuRows}).stale);
+  const product={id:'123',kind:'card',brand:'digimon',fullCardNumber:'BT13-057',requiresRaw:true,
+    grades:{raw:{lowest_ask:998,currency:'JPY',active_count:1}}};
+  assert.equal(api.resolve({...t,snkrProduct:product},{yuyuRows}).amount,998);
+  r.api.detail('503018:BT13-057');await tick();assert.match(r.get('tciDetailPrice').innerHTML,/JPY 120/);
+  await r.api.open('digimon','DIGIMON-JP','503902:BT13-057_P1');await tick();
+  assert.equal(r.api.state().selected,'503902:BT13-057_P1');
+  r.action('data-tci-back');const input=r.get('tciCardSearch');input.value='PB-23';r.dispatch('input',input);await tick();
+  assert.match(r.get('tciCardGrid').innerHTML,/PB-23/);assert.doesNotMatch(r.get('tciCardGrid').innerHTML,/503018:BT13/);
+  input.value='ST-25';r.dispatch('input',input);await tick();
+  assert.match(r.get('tciCardGrid').innerHTML,/ST25-01/);assert.doesNotMatch(r.get('tciCardGrid').innerHTML,/P-206_P2/);
+  input.value='LM-09';r.dispatch('input',input);await tick();
+  assert.match(r.get('tciCardGrid').innerHTML,/503209:LM-063/);
+  assert.match(r.get('tciCardGrid').innerHTML,/503209:ST22-13_P1/);
+  assert.doesNotMatch(r.get('tciCardGrid').innerHTML,/503125:ST25-01/);
+});

@@ -107,6 +107,14 @@
     if(!sameGame(target,row)||language(row.language)!=='ja'||foreign(row)||norm(row.grade||'raw')!=='RAW'||row.currency!=='JPY'||row.priceKind!=='asking'||!positive(row.price))return false;
     if(!fullNumber(target)||fullNumber(target)!==norm(row.cardNumber)||!japanese(target))return false;
     const binding=bindingFor(target,bindings);
+    if(game(target.game||target.brand)==='digimon'&&target.catalogSource==='OFFICIAL'){
+      const link=target.shopLink;
+      if(!target.officialCardId||!Array.isArray(link)||link.length!==5||target.digimonPrinting!==target.officialProductId+':'+target.officialCardId||
+        target.fullId!==target.officialCardId||target.officialCardId.split('_')[0]!==fullNumber(target))return false;
+      const [set,id,kind,title,group]=link;
+      return row.id==='yuyutei:digi:'+set+':'+id&&row.sourceSetCode===set&&String(row.sourceProductId)===id&&
+        row.rarity===kind&&row.name===title&&row.setCode===group;
+    }
     if(binding?.verification==='original-image-and-acquisition')return verifiedYuyuBinding(target,row,binding);
     if(!sameSet(target,row))return false;
     if(binding?.yuyuteiId){return binding.language==='ja'&&String(binding.yuyuteiId)===String(row.id)&&(!binding.rarity||rarity(binding.rarity)===rarity(row.rarity))&&(!target.rarity||rarity(target.rarity)===rarity(row.rarity));}
@@ -241,6 +249,7 @@
     let rows=options.yuyuRows||[];
     if(options.yuyuRows===undefined&&yuyuGames.has(g)){try{const data=await load(`/data/yuyutei-market/${g}.json`);if(!current())return empty(['조회 취소']);if(game(data.game)!==g)throw Error('Wrong source game');rows=decodeYuyu(data);}catch{rows=[];}}
     result=resolve(provided,{snkrProducts,yuyuRows:rows,bindings});if(result.status==='priced'||!current())return result;
+    if(g==='digimon'&&provided.catalogSource==='OFFICIAL')return result;
     if(['onepiece','pokemon'].includes(g)&&options.bindings===undefined){
       try{
         const proof=await load(`/data/${g}-reviewed-fallback-links.json`);

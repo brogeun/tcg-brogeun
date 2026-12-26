@@ -105,9 +105,18 @@
   }
   function yuyuMatch(target,row,bindings){
     if(!sameGame(target,row)||language(row.language)!=='ja'||foreign(row)||norm(row.grade||'raw')!=='RAW'||row.currency!=='JPY'||row.priceKind!=='asking'||!positive(row.price))return false;
-    if(!fullNumber(target)||fullNumber(target)!==norm(row.cardNumber)||!japanese(target))return false;
+    if(!fullNumber(target)||!japanese(target))return false;
+    const officialDigi=game(target.game||target.brand)==='digimon'&&target.catalogSource==='OFFICIAL';
+    if(fullNumber(target)!==norm(row.cardNumber)){
+      // The merchant uses "-" for unnumbered tokens. Require the precise set,
+      // token name and pre-verified product below, including for two ST22 tokens.
+      if(!officialDigi||!/^(?:ST|BT)\d+-TOKEN\d*$/.test(fullNumber(target))||
+        row.cardNumber!=='-'||row.rarity!=='-'||target.rarity||!target.name||
+        norm(target.name)!==norm(row.name).split('(')[0]||norm(target.setCode)!==fullNumber(target).split('-')[0]||
+        norm(target.setCode)!==norm(row.sourceSetCode)||norm(target.setCode)!==norm(row.setCode))return false;
+    }
     const binding=bindingFor(target,bindings);
-    if(game(target.game||target.brand)==='digimon'&&target.catalogSource==='OFFICIAL'){
+    if(officialDigi){
       const link=target.shopLink;
       if(!target.officialCardId||!Array.isArray(link)||link.length!==5||target.digimonPrinting!==target.officialProductId+':'+target.officialCardId||
         target.fullId!==target.officialCardId||target.officialCardId.split('_')[0]!==fullNumber(target))return false;

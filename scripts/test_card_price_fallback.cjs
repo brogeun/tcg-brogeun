@@ -160,6 +160,19 @@ test('source URLs and titles are escaped; no generic source buttons',()=>{
  const result=api.resolve(target,{mercariReferences:[{...mercari,title:'<img onerror=alert(1)>'}]});
  assert.doesNotMatch(api.render(result),/<img|market-references|javascript:/);assert.doesNotMatch(api.render({...result,sourceUrl:'javascript:alert(1)'}),/href=/);
 });
+test('Digimon tokens with dash-number listings require the exact set, name and printing link',()=>{
+ const tokens=['管狐','宇迦之御魂'].map((name,i)=>({...row,game:'digimon',name,rarity:'-',cardNumber:'-',
+  setCode:'ST22',sourceSetCode:'st22',sourceProductId:String(10016+i),id:'yuyutei:digi:st22:'+(10016+i),price:100+i}));
+ const art='ST22-TOKEN01';
+ const card={game:'digimon',language:'ja',name:'管狐',rarity:'',fullNumber:art,setCode:'ST22',catalogSource:'OFFICIAL',
+  officialProductId:'503122',officialCardId:art,fullId:art,digimonPrinting:'503122:'+art,
+  shopLink:['st22','10016','-','管狐','ST22']};
+ assert.equal(api.resolve(card,{yuyuRows:tokens}).amount,100);
+ assert.equal(api.resolve(card,{yuyuRows:tokens.slice(1)}).status,'none');
+ for(const change of [{shopLink:undefined},{name:'宇迦之御魂'},{setCode:'ST21'},{catalogSource:'USER'},
+   {shopLink:['st22','10017','-','宇迦之御魂','ST22']},{officialCardId:'ST22-TOKEN02'},{fullNumber:'ST22-01'}])
+  assert.equal(api.resolve({...card,...change},{yuyuRows:tokens}).status,'none');
+});
 test('actual compact fixture proves base and parallel prices remain separate',()=>{
  const file=path.join(__dirname,'../data/yuyutei-market/union_arena.json');if(!fs.existsSync(file))return;
  const rows=api.decodeYuyu(JSON.parse(fs.readFileSync(file,'utf8'))),base=rows.find(r=>r.cardNumber==='UA18BT/NIK-1-019'&&r.rarity==='SR');

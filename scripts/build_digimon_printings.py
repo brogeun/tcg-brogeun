@@ -33,7 +33,12 @@ def official(data):
     # A future manufacturer snapshot takes precedence over identical art.
     for pid, additions in read(Path(__file__).with_name("digimon_additions.json")).items():
         if pid not in by_id:
-            by_id[pid] = dict(id=pid, name=additions[0][4], code='ST'+pid[-2:], cards=[])
+            # An LM release can contain reprints with BT, EX, ST or promo numbers.
+            release = additions[0][4]
+            group = re.search(r'【(ST|LM)-(\d+)】', release)
+            if not group:
+                raise ValueError(('Missing supplemental release code', pid, release))
+            by_id[pid] = dict(id=pid, name=release, code=''.join(group.groups()), cards=[])
         p = by_id[pid]
         seen = {c['id'] for c in p['cards']}
         for number, name, rarity, parallel, release, art in additions:
@@ -47,7 +52,11 @@ def official(data):
             if (pid,art) in seen or not re.fullmatch(r'(?:[A-Z0-9]+-[0-9A-Z]+|TOKEN)(?:_P\d+)?',art) or art.split('_')[0]!=number:
                 raise ValueError((pid,art,number))
             seen.add((pid,art))
-            yield [pid, art, c['name'], c.get('rarity') or '', p.get('code') or '',
+            name = c['name']
+            # Bandai corrected the event printing after the archived snapshot.
+            if (pid, art, name) == ('503904', 'BT21-078_P1', 'ワーガガルルモン'):
+                name = 'ワーガルルモン'
+            yield [pid, art, name, c.get('rarity') or '', p.get('code') or '',
                    c.get('acquisition') or p['name']]
 
 

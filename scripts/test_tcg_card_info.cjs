@@ -388,6 +388,8 @@ test('Digimon printings open outside boxes, keep both arts and never reuse a sib
   ];
   files.set('/data/digimon-printings.json',{schema:1,language:'ja',game:'digimon',rows:[...rows,
     ['503125','ST25-01','トコモン','C','ST25','スターターデッキ【ST-25】'],
+    ['503209','LM-063','エンデュランス・トレーニング','P','LM09','DISTANCIA CERO【LM-09】'],
+    ['503209','ST22-13_P1','グランゲイルモン','SR','LM09','DISTANCIA CERO【LM-09】'],
     ['503905','P-206_P2','デジタルゲートオープン','P','','BANDAI CARD GAMES Fest 25-26 参加賞']
   ]});
   const yuyuRows=rows.map((r,i)=>{
@@ -419,4 +421,8 @@ test('Digimon printings open outside boxes, keep both arts and never reuse a sib
   assert.match(r.get('tciCardGrid').innerHTML,/PB-23/);assert.doesNotMatch(r.get('tciCardGrid').innerHTML,/503018:BT13/);
   input.value='ST-25';r.dispatch('input',input);await tick();
   assert.match(r.get('tciCardGrid').innerHTML,/ST25-01/);assert.doesNotMatch(r.get('tciCardGrid').innerHTML,/P-206_P2/);
+  input.value='LM-09';r.dispatch('input',input);await tick();
+  assert.match(r.get('tciCardGrid').innerHTML,/503209:LM-063/);
+  assert.match(r.get('tciCardGrid').innerHTML,/503209:ST22-13_P1/);
+  assert.doesNotMatch(r.get('tciCardGrid').innerHTML,/503125:ST25-01/);
 });

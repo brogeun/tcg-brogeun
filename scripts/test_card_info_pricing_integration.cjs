@@ -118,12 +118,54 @@ test('M7 keeps the exact SNKRDUNK link when raw offers are absent or unavailable
   const card=require('../data/cards-by-set/M7.json').cards.find(c=>c.number==='114/078');
   for(const missing of [true,false]){
     const h=harness(identity=>bridge.prepareTarget(identity,{services:{loadLiveQuote:async id=>({
-      ok:true,id:missing?id:'123',fetchedAt:new Date().toISOString(),grades:{},noListingGrades:['raw']
-    })}}));
+      ok:true,id:missing?id:'123',fetchedAt:new Date().toISOString(),grades:{},noListingGrades:['raw','psa10','psa9']
+    }),loadActivity:async id=>({ok:true,id,lastSaleJpy:null,hasOffer:false})}}));
     const item=h.item();item.dataset.cardIdentity=JSON.stringify({...card,brand:'pokemon',language:'ja',boxCode:'M7'});
     await h.click(item);
     assert.match(h.calls.html[0],/https:\/\/snkrdunk\.com\/en\/trading-cards\/954740/);
     assert.equal(h.calls.lookup,missing?1:0);
     assert.match(h.calls.html[0],missing?/미감정 출품 없음/:/SNKRDUNK 가격 확인 지연/);
+    if(missing)assert.match(h.calls.html[0],/외부 참고가/);
+  }
+});
+test('M7 never substitutes a shop for graded offers, sales, saved history or incomplete evidence',async()=>{
+  const bridge=require('../assets/contained-card-prices.js');
+  const card=require('../data/cards-by-set/M7.json').cards.find(c=>c.number==='060/078');
+  for(const mode of ['psa10','psa9','trade','offer','archive','partial','timeout','wrong']){
+    const h=harness(identity=>bridge.prepareTarget(identity,{services:{
+      loadLiveQuote:async id=>({ok:true,id,fetchedAt:new Date().toISOString(),
+        grades:mode.startsWith('psa')?{[mode]:{lowest_ask:5500,currency:'JPY'}}:{},
+        noListingGrades:mode==='partial'?['raw']:['raw','psa10','psa9'].filter(g=>g!==mode)}),
+      loadHistory:async()=>mode==='archive'?{history:[{volume:2}]}:null,
+      loadActivity:async id=>{
+        if(mode==='timeout')throw Error('timeout');
+        return {ok:true,id:mode==='wrong'?'0':id,lastSaleJpy:mode==='trade'?1290:null,hasOffer:mode==='offer'};
+      }
+    }}));
+    const item=h.item();item.dataset.cardIdentity=JSON.stringify({...card,brand:'pokemon',language:'ja',boxCode:'M7'});
+    await h.click(item);
+    assert.equal(h.calls.lookup,0,mode);
+    if(mode.startsWith('psa')||mode==='archive')assert.deepEqual(h.calls.slide,[card.marketProduct.id]);
+    else assert.match(h.calls.html[0],mode==='trade'?/최근 거래가.*1,290/:mode==='offer'?/다른 출품/:/확인 지연/);
+  }
+});
+test('M7 activity distinguishes the last SNKRDUNK trade from no activity or malformed data',async()=>{
+  const source=fs.readFileSync(path.join(root,'functions/api/card-grades.js'),'utf8');
+  for(const [body,status] of [[{history:[{price:1000,condition:'A'}],minPrice:0},200],
+      [{history:[],minPrice:0},200],[{history:[{}],minPrice:0},503],[{},503]]){
+    const ctx={URL,Request,Response,AbortSignal,caches:{default:{match:async()=>null,put:async()=>{}}},
+      fetch:async url=>{
+        assert.equal(url,'https://snkrdunk.com/v1/apparels/949206/sales-history?page=1&per_page=1');
+        return Response.json(body);
+      }};
+    vm.runInNewContext(source.replace('export async function','async function'),ctx);
+    const response=await ctx.onRequestGet({request:new Request('https://tcghub.kr/api/card-grades?id=949206&activity=M7')});
+    assert.equal(response.status,status);
+    const result=await response.json();
+    if(status===200){
+      assert.equal(result.lastSaleJpy,body.history[0]?.price??null);
+      assert.equal(result.saleGrade,body.history.length?'raw':null);
+      assert.equal(result.hasOffer,false);
+    }else assert.equal(result.ok,false);
   }
 });

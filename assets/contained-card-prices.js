@@ -270,13 +270,39 @@
     return {id:p.id,name:p.name,productNumber:p.productNumber,kind:'card',brand:'pokemon',language:'ja',
       thumbnailUrl:card.image,url:'https://snkrdunk.com/en/trading-cards/'+p.id};
   }
+  async function m7Market(product,services){
+    if(product.quoteUnavailable)return {sourceUnavailable:true};
+    if(Object.values(product.grades||{}).some(g=>g?.lowest_ask>0))return {openSnkr:true};
+    if(!['raw','psa10','psa9'].every(g=>product.noListingGrades?.includes(g)))return {sourceUnavailable:true};
+    try{
+      const id=product.id;
+      const load=services.loadActivity|| (async id=>{
+        const response=await fetch('/api/card-grades?id='+id+'&activity=M7',{signal:AbortSignal.timeout(7000)});
+        if(!response.ok)throw Error('SNKRDUNK activity unavailable');
+        return response.json();
+      });
+      const [activity,archive]=await Promise.all([load(id),(services.loadHistory||globalThis.loadMarketHistory)?.(id)]);
+      const recorded=archive?.history?.some(row=>Object.entries(row||{}).some(([k,v])=>/(volume|_price)$/.test(k)&&Number(v)>0));
+      if(activity?.ok&&activity.id===id&&Number.isSafeInteger(activity.lastSaleJpy)&&activity.lastSaleJpy>0){
+        const label=activity.saleGrade==='raw'?'A급':activity.saleGrade==='psa10'?'PSA 10':activity.saleGrade==='psa9'?'PSA 9':'등급 미확인';
+        return {lastSaleJpy:activity.lastSaleJpy,saleLabel:label};
+      }
+      if(recorded)return {openSnkr:true};
+      if(!activity?.ok||activity.id!==id)return {sourceUnavailable:true};
+      if(activity.hasOffer===true)return {otherOffer:true};
+      if(activity.lastSaleJpy===null&&activity.hasOffer===false)return {allowReference:true};
+    }catch{ /* An unavailable market is not an empty market. */ }
+    return {sourceUnavailable:true};
+  }
   async function prepareTarget(identity,options={}){
     const single=m7Product(identity);
     if(single&&options.isCurrent?.()!==false){
       const product=await reviewedRawProduct(single,options.services||{});
+      const market=await m7Market(product,options.services||{});
       return {...targetFor(identity),snkrdunkStatus:'matched',snkrdunkId:single.id,snkrProduct:product,
-        sourceUnavailable:!!product.quoteUnavailable,detailsStatus:product.quoteUnavailable?'unavailable':'available'};
+        ...market,detailsStatus:market.sourceUnavailable?'unavailable':'available'};
     }
+    if(identity.brand==='pokemon'&&identity.boxCode==='M7')return {...targetFor(identity),sourceUnavailable:true};
     const target=(await prepareTargets([identity],{...options,includeLegendOffers:true}))[0];
     if(!target.legendOffers?.length||options.isCurrent?.()===false)return target;
     const services=options.services||{};

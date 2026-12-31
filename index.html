@@ -7680,6 +7680,9 @@ document.addEventListener('click', async e => {
     target = await window.ContainedCardPrices.prepareTarget(identity,{isCurrent:current});
     if (!current()) return;
     if (target.sourceUnavailable) unavailable=true;
+    else if (identity.boxCode==='M7' && !target.allowReference) {
+      unavailable = !target.openSnkr && !target.lastSaleJpy && !target.otherOffer;
+    }
     else {
       const direct=window.CardPriceFallback.resolve(target);
       if (direct.status==='priced') price=direct;
@@ -7690,7 +7693,7 @@ document.addEventListener('click', async e => {
   } catch { unavailable=true; }
   if (!current()) return;
   window.recordSetCard?.(item);
-  if (price?.source==='snkrdunk' && price.status==='priced' && target?.snkrdunkId) {
+  if (target?.snkrdunkId && (target.openSnkr || (price?.source==='snkrdunk' && price.status==='priced'))) {
     closeAnyModal();
     openSlidePanel(target.snkrdunkId, cardImage, identity);
     return;
@@ -7699,7 +7702,10 @@ document.addEventListener('click', async e => {
   const backBtn = lastSet ? `<button class="btn" onclick="if (!backFromSetView()) reopenLastSet()" style="cursor:pointer;padding:8px 14px;font-size:12px;margin-bottom:12px">← ${escapeHtml(lastSet.setName)} 박스로</button>` : '';
   const m7Source = identity.boxCode==='M7' && target?.snkrdunkStatus==='matched' && /^\d+$/.test(target.snkrdunkId)
     ? `<p><a href="https://snkrdunk.com/en/trading-cards/${target.snkrdunkId}" target="_blank" rel="noopener noreferrer">SNKRDUNK 상품 보기 ↗</a>${target.snkrProduct?.priceStatus==='no-listings'?' · 미감정 출품 없음':''}</p>` : '';
-  const priceHTML = unavailable ? '<span class="card-price-fallback cpf-none">SNKRDUNK 가격 확인 지연</span>' : window.CardPriceFallback.render(price,{compact:false});
+  const priceHTML = unavailable ? '<span class="card-price-fallback cpf-none">SNKRDUNK 가격 확인 지연</span>'
+    : target?.lastSaleJpy ? '<strong>SNKRDUNK 최근 거래가 ('+escapeHtml(target.saleLabel)+') ¥'+Number(target.lastSaleJpy).toLocaleString('ko-KR')+'</strong>'
+    : target?.otherOffer ? '<strong>SNKRDUNK 상품에서 다른 출품 확인</strong>'
+    : (target?.allowReference ? '<p>SNKRDUNK 거래·출품 없음 · 외부 참고가</p>' : '') + window.CardPriceFallback.render(price,{compact:false});
   closeAnyModal();
   openAnyModal(`
     <div class="modal-head"><h3>카드 정보</h3><button class="modal-close" onclick="if (!backFromSetView()) closeAnyModal()">✕</button></div>
@@ -11628,7 +11634,7 @@ if(window.CardThumbnails){
 <!-- TCGHUB_CHIIKAWA_START -->
 <!-- TCGHUB_CHIIKAWA_END -->
 <script src="/assets/card-price-fallback.js?v=20261226-digimon2"></script>
-<script src="/assets/contained-card-prices.js?v=20270101-m7"></script>
+<script src="/assets/contained-card-prices.js?v=20270101-m7-first"></script>
 <script src="/assets/contained-card-candidates.js?v=20261108-price-links2"></script>
 <!-- Collections stay within Card info; private records are never cached by this module. -->
 </body>

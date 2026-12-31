@@ -89,8 +89,35 @@ function json(obj, status = 200, extra = {}) {
   });
 }
 
+// M7 only requests this after all three displayed grades have no offers.
+// A sale is historical evidence, never a current grade-specific asking price.
+async function m7Activity(id) {
+  if (!/^[1-9]\d{0,11}$/.test(id)) return json({ok:false}, 400);
+  const key = new Request('https://tcghub.kr/api/card-grades?id=' + id + '&activity=M7');
+  const cached = await caches.default.match(key);
+  if (cached) return cached;
+  try {
+    const response = await fetch('https://snkrdunk.com/v1/apparels/' + id + '/sales-history?page=1&per_page=1', {
+      headers: API_HEADERS, signal: AbortSignal.timeout(5000)
+    });
+    if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) throw Error();
+    const {history,minPrice} = await response.json();
+    if (!Array.isArray(history) || !Number.isSafeInteger(minPrice) || minPrice < 0) throw Error();
+    const sale = history[0];
+    if (history.length && !(Number.isSafeInteger(sale?.price) && sale.price > 0)) throw Error();
+    const result = json({ok:true,id,lastSaleJpy:sale?.price ?? null,saleGrade:gradeOf(typeof sale?.condition==='string'?sale.condition:''),
+      hasOffer:minPrice > 0,
+      fetchedAt:new Date().toISOString()},200,{'Cache-Control':'public, max-age=300'});
+    try { await caches.default.put(key,result.clone()); } catch { /* Verified response remains usable. */ }
+    return result;
+  } catch {
+    return json({ok:false,id},503,{'Cache-Control':'no-store'});
+  }
+}
+
 export async function onRequestGet({ request }) {
   const url = new URL(request.url);
+  if (url.searchParams.get('activity') === 'M7') return m7Activity(url.searchParams.get('id') || '');
   const id = (url.searchParams.get('id') || '').replace(/[^0-9]/g, '');
   if (!id) return json({ ok: false, error: 'id required' }, 400);
 

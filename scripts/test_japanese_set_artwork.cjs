@@ -114,6 +114,7 @@ test('first-page and older Japanese box photos use the exact reviewed image byte
     'CP6.png': '8e623ee7a8b406f9c18f299aa18c097880ae6499e20d5020c40a0b9b67942363',
     'DS.webp': '9fa4c948129411c46f3b6908f0c4cfdc5540b81127bbe039ce6c28bcd064250f',
     'EBB.webp': '3d462b61b4c4172e2361ffa438707360fd737d103f240ecb7abf8c0b106ea820',
+    'M7.webp': 'ec9fb9f05dc38b7e7b6ad8e2397e2ddb215192f92a6ae5b098bcee373ba313f1',
     'FURBOX.webp': '98db15fd9da2d325305dd7ba0ca2c5f47ed4f46d3725f125e0dc625aa48bfac8',
     'M6a.webp': '8e6b75c493f5836955e22d9169f9ec8f991cbf92585e7a855e40090a9fd219b9',
     'MF.webp': '3dbc7709064454241de4b157b400d2c3783489a03367f1a7ed3a21bbdb436762',

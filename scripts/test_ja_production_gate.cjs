@@ -124,6 +124,20 @@ const searchEnd = html.indexOf('function renderSearchResults(', searchStart);
 assert(searchStart >= 0 && searchEnd > searchStart, 'The deployed search handler is missing');
 vm.runInContext(html.slice(searchStart, searchEnd), browser);
 const search = query => browser.searchCards(query, Infinity);
+check('M7 Korean search keeps all Japanese printings on their own SNKRDUNK pages', () => {
+  const cards = search('파동시커').filter(c => c.boxCode === 'M7' && c.kind === 'card');
+  assert.equal(cards.length, 114);
+  const products = new Map(metadata.cards.map(p => [String(p.id), p]));
+  for (let i = 1; i <= 114; i++) {
+    const number = String(i).padStart(3, '0');
+    const card = cards.find(c => c.number === number + '/078');
+    assert(card, 'Missing M7 ' + number);
+    assert.equal(products.get(card.productId)?.productNumber, 'pkmn-tcg-M7-' + number);
+    assert.equal(api.href(card), '#price/' + card.productId);
+  }
+  assert.match(html, /code:"M7", name:"파동시커 [^}]+boxId:"931524"/);
+});
+
 check('DON resource-card queries never broaden into Pokemon names or McDonald promos', () => {
   const don = search('Don!! card');
   assert(don.length > 0, 'DON cards must remain searchable');

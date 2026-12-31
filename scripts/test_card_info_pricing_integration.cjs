@@ -87,3 +87,43 @@ test('an invalid market candidate cannot open a product or fall through to card 
   await h.click(h.candidate('871062-other'));
   assert.equal(h.calls.slide.length,0);assert.equal(h.calls.closed,0);assert.equal(h.calls.lookup,0);assert.equal(h.calls.html.length,0);
 });
+test('M7 opens the exact live SNKRDUNK single even with a pre-release search cache',async()=>{
+  const bridge=require('../assets/contained-card-prices.js');
+  const fallback=require('../assets/card-price-fallback.js');
+  const inventory=require('../data/cards-by-set/M7.json').cards;
+  const listings=new Map(require('../data/cards-meta.json').cards.map(p=>[p.id,p]));
+  const seen=new Set();
+  assert.equal(inventory.length,114);
+  for(const card of inventory){
+    const printed={...card,brand:'pokemon',language:'ja',boxCode:'M7'};
+    const product=card.marketProduct;
+    assert.equal(listings.get(product.id)?.productNumber,'pkmn-tcg-M7-'+card.number.slice(0,3));
+    const services={loadProducts:async()=>[],loadLiveQuote:async id=>{
+      seen.add(id);return {ok:true,id,fetchedAt:new Date().toISOString(),grades:{raw:{lowest_ask:2900,currency:'JPY'}}};
+    }};
+    const h=harness(async identity=>{
+      const target=await bridge.prepareTarget(identity,{services});
+      return {...target,direct:fallback.resolve(target)};
+    });
+    const item=h.item();item.dataset.cardIdentity=JSON.stringify(printed);
+    await h.click(item);
+    assert.deepEqual(h.calls.slide,[product.id],card.number);
+    assert.equal(h.calls.lookup,0);
+    assert.equal(bridge.getPreparedProduct(product.id).grades.raw.lowest_ask,2900);
+  }
+  assert.equal(seen.size,114);
+});
+test('M7 keeps the exact SNKRDUNK link when raw offers are absent or unavailable',async()=>{
+  const bridge=require('../assets/contained-card-prices.js');
+  const card=require('../data/cards-by-set/M7.json').cards.find(c=>c.number==='114/078');
+  for(const missing of [true,false]){
+    const h=harness(identity=>bridge.prepareTarget(identity,{services:{loadLiveQuote:async id=>({
+      ok:true,id:missing?id:'123',fetchedAt:new Date().toISOString(),grades:{},noListingGrades:['raw']
+    })}}));
+    const item=h.item();item.dataset.cardIdentity=JSON.stringify({...card,brand:'pokemon',language:'ja',boxCode:'M7'});
+    await h.click(item);
+    assert.match(h.calls.html[0],/https:\/\/snkrdunk\.com\/en\/trading-cards\/954740/);
+    assert.equal(h.calls.lookup,missing?1:0);
+    assert.match(h.calls.html[0],missing?/미감정 출품 없음/:/SNKRDUNK 가격 확인 지연/);
+  }
+});

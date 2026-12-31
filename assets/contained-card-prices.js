@@ -259,7 +259,24 @@
       return checked;
     }catch{return {...product,quoteUnavailable:true};}
   }
+  // The M7 inventory ships its reviewed single-card IDs alongside the printing.
+  // Resolve on click even when a client still has the pre-release search catalogue.
+  function m7Product(card){
+    const p=card.marketProduct;
+    if(card.brand!=='pokemon'||card.language!=='ja'||card.setCode!=='M7'||card.boxCode!=='M7'||
+       card.bundle||card.quantity>1||!/^\d{3}\/078$/.test(card.number)||!/^\d+$/.test(p?.id||'')||
+       p.productNumber!=='pkmn-tcg-M7-'+card.number.slice(0,3)||
+       !String(p.name).endsWith(' '+card.rarity+' [M7 '+card.number+'](Expansion Pack "Aura Seeker")'))return null;
+    return {id:p.id,name:p.name,productNumber:p.productNumber,kind:'card',brand:'pokemon',language:'ja',
+      thumbnailUrl:card.image,url:'https://snkrdunk.com/en/trading-cards/'+p.id};
+  }
   async function prepareTarget(identity,options={}){
+    const single=m7Product(identity);
+    if(single&&options.isCurrent?.()!==false){
+      const product=await reviewedRawProduct(single,options.services||{});
+      return {...targetFor(identity),snkrdunkStatus:'matched',snkrdunkId:single.id,snkrProduct:product,
+        sourceUnavailable:!!product.quoteUnavailable,detailsStatus:product.quoteUnavailable?'unavailable':'available'};
+    }
     const target=(await prepareTargets([identity],{...options,includeLegendOffers:true}))[0];
     if(!target.legendOffers?.length||options.isCurrent?.()===false)return target;
     const services=options.services||{};

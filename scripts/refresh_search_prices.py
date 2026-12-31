@@ -140,6 +140,14 @@ class PublicClient:
             raise RefreshError("Unsupported public listing category")
         url = ("https://snkrdunk.com/en/v1/trading-cards"
                f"?brandId={brand}&categoryId={category}&page={page}&perPage={per_page}&order={order}")
+        return self._request(url)
+
+    def get_m7_detail(self, cid):
+        if not re.fullmatch(r"[1-9][0-9]{0,19}", cid):
+            raise RefreshError("Invalid M7 product ID")
+        return self._request("https://snkrdunk.com/en/trading-cards/" + cid, detail=True)
+
+    def _request(self, url, detail=False):
         for attempt in range(self.attempts):
             if self.page_attempts.get(url, 0) >= self.attempts:
                 raise RefreshError("Per-page request budget exhausted (maximum 3 actual attempts)")
@@ -151,7 +159,7 @@ class PublicClient:
             self.remaining()
             headers = {
                 "User-Agent": "TCGHUB-search-refresh/1.0 (+https://tcghub.kr)",
-                "Accept": "application/json", "Accept-Language": "en-US,en;q=0.9",
+                "Accept": "text/html" if detail else "application/json", "Accept-Language": "en-US,en;q=0.9",
                 "Referer": "https://snkrdunk.com/en/",
             }
             if self.page_attempts.get(url, 0):
@@ -176,6 +184,11 @@ class PublicClient:
                         raise RefreshError("Listing page exceeds byte limit")
                 self.remaining()
                 try:
+                    if detail:
+                        match = re.search(rb'<script[^>]+id="__product-detail__SSR_DATA__"[^>]*>(.*?)</script>', raw, re.S)
+                        if not match:
+                            raise RefreshError("No M7 product data")
+                        raw = match[1]
                     result = json.loads(raw.decode("utf-8"))
                 except (ValueError, UnicodeError) as exc:
                     raise RefreshError("Invalid listing JSON") from exc
@@ -271,7 +284,31 @@ def collect_stream(get_page, brand, order, basis, per_page=100, max_pages=500, n
     raise RefreshError(f"brand={brand} order={order} page={max_pages} Listing page limit reached before terminal page")
 
 
-def build_documents(old, basis, get_page, per_page=100, max_pages=500, now=None):
+def m7_detail_quote(product, data, basis, checked_at):
+    """A page may only price its own Japanese M7 printing, never a related SKU."""
+    cid = str(product["id"])
+    url = "https://snkrdunk.com/en/trading-cards/" + cid
+    item = data["initialProduct"]
+    number = product["productNumber"].split("-")[-1]
+    if (data["canonicalURL"] != url or item["code"] != "SW---" + cid
+            or item["type"] != "tradingCardSingle" or item["productNumber"] != product["productNumber"]
+            or f"[M7 {number}/078]" not in item["name"] or "Aura Seeker" not in item["name"]):
+        raise RefreshError("M7 product identity changed")
+    offers = data["initialMinPrices"]
+    count, price = str(offers["listingCount"]), offers["minPrice"]
+    if not re.fullmatch(r"[0-9]+[+]?", count):
+        raise RefreshError("Invalid M7 listing count")
+    raw = price["value"]
+    value, currency = listing_price({"minPrice": raw, "currency": price["currencyCode"],
+                                     "minPriceFormat": price["currencySymbol"] + str(raw or "-")}, basis)
+    if (value is None) != (count == "0"):
+        raise RefreshError("Inconsistent M7 offer")
+    return {"minPrice": value, "currency": "USD", "listingCount": count, "priceCheckedAt": checked_at,
+            "priceStatus": "available" if value else "no-listings",
+            "priceSource": {"type": "listing-ask", "originalPrice": raw, "originalCurrency": currency, "url": url}}
+
+
+def build_documents(old, basis, get_page, per_page=100, max_pages=500, now=None, get_m7_detail=None):
     now = now or (lambda: datetime.now(UTC))
     if not isinstance(old, dict) or not isinstance(old.get("details"), list):
         raise RefreshError("Existing catalogue details are required")
@@ -298,6 +335,21 @@ def build_documents(old, basis, get_page, per_page=100, max_pages=500, now=None)
             if cid in fetched or cid in previous and previous[cid].get("brand") != brand:
                 raise RefreshError("Product ID conflicts between brands")
             fetched[cid] = row
+    # Equal release times can move M7 products across public page boundaries.
+    # Only retry absent registered singles. Stop this optional pass on any failure.
+    supplemented = 0
+    if get_m7_detail:
+        missing = [(cid, row) for cid, row in previous.items() if cid not in fetched
+                   and row.get("brand") == "pokemon" and row.get("kind") == "card"
+                   and re.fullmatch(r"pkmn-tcg-M7-[0-9]{3}", row.get("productNumber") or "")]
+        for cid, row in missing[:20]:
+            try:
+                data = get_m7_detail(cid)
+                fetched[cid] = m7_detail_quote(row, data, basis, now().astimezone(UTC).isoformat())
+                supplemented += 1
+            except (KeyError, TypeError, ValueError, RefreshError) as exc:
+                print(f"[M7] detail pass stopped at {cid}: {exc}", flush=True)
+                break
     completed = now().astimezone(UTC).isoformat()
     details = []
     counts = {brand: {"checked": 0, "available": 0, "no-listings": 0,
@@ -335,6 +387,8 @@ def build_documents(old, basis, get_page, per_page=100, max_pages=500, now=None)
                "complete": True, "streams": streams, "countsByBrand": counts,
                "absencePolicy": "preserve metadata; unobserved price/count/check time become null; absence does not establish zero stock",
                "currencyNormalization": basis}
+    if supplemented:
+        summary["supplementalM7"] = {"source": "SNKRDUNK product detail asks", "count": supplemented}
     output.update(fetchedAt=completed, details=details, cards=sorted(cards), boxes=sorted(boxes),
                   all=sorted(str(row["id"]) for row in details),
                   byBrand={brand: sorted(str(row["id"]) for row in details if row.get("brand") == brand)
@@ -413,7 +467,8 @@ def refresh(data_dir, client, now=None, per_page=100, max_pages=500):
         raise RefreshError("Existing all-cards.json is required")
     basis = fx_basis(json.loads((data_dir / "fx-rates.json").read_bytes()), now())
     documents = build_documents(json.loads(original["all-cards.json"]), basis, client.get,
-                                per_page=per_page, max_pages=max_pages, now=now)
+                                per_page=per_page, max_pages=max_pages, now=now,
+                                get_m7_detail=getattr(client, "get_m7_detail", None))
     client.remaining()
     promote_documents(data_dir, documents, original)
     return documents["all-cards.json"]["searchPriceRefresh"]

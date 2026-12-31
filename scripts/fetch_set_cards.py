@@ -64,6 +64,7 @@ UA = (
 )
 
 POKEMON_SETS = [
+    ("M7", "파동시커", "https://www.tcgcollector.com/sets/111254/aura-seeker"),
     ("M6a", "30주년 셀레브레이션", "https://www.tcgcollector.com/sets/11823/30th-celebration"),
     ("MF", "30주년 프리미엄 덱 세트 에브이·블래키", "https://www.tcgcollector.com/sets/11822/30th-celebration-premium-deck-set-espeon-and-umbreon"),
     ("M6", "스톰 에메랄다", "https://www.tcgcollector.com/sets/11929/storm-emeralda"),

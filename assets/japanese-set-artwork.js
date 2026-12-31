@@ -119,6 +119,7 @@
     ST37: 'https://cdn.snkrdunk.com/upload_bg_removed/980ec6a9-35ba-42fd-86ed-976db9ed8f3a.webp?size=m',
     ST38: 'https://cdn.snkrdunk.com/upload_bg_removed/2336e865-1bcc-4bc1-8dcd-02edc9871d1b.webp?size=m',
 
+    M7: 'https://cdn.snkrdunk.com/upload_bg_removed/e2ae392c-7744-4490-b555-701bcb0e4e34.webp?size=l',
     FURBOX: 'https://cdn.snkrdunk.com/upload_bg_removed/48938562-0474-4a00-be30-65bd635ead8b.webp?size=l',
     M6a: 'https://cdn.snkrdunk.com/upload_bg_removed/7a7d351b-02f9-44d5-b08e-c4bce2e0a6a9.webp',
     MF: 'https://cdn.snkrdunk.com/upload_bg_removed/f08973d8-723a-400b-8371-800d5913779f.webp',

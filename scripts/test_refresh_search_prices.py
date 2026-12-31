@@ -48,6 +48,31 @@ class FakeClient:
 
 
 class FixtureTests(unittest.TestCase):
+    def test_m7_missing_single_matches_only_its_own_detail(self):
+        old = old_catalogue()
+        old["details"][1]["productNumber"] = "pkmn-tcg-M7-061"
+        detail = {"canonicalURL": "https://snkrdunk.com/en/trading-cards/2",
+                  "initialProduct": {"type": "tradingCardSingle", "code": "SW---2",
+                                     "name": "Revavroom R [M7 061/078] (Aura Seeker)",
+                                     "productNumber": "pkmn-tcg-M7-061"},
+                  "initialMinPrices": {"listingCount": "1", "minPrice": {
+                      "currencySymbol": "₩", "currencyCode": "KRW", "value": 14000}}}
+        def pages(brand, order, page, per_page):
+            return {"tradingCards": [row(1), row(3)] if brand == "pokemon" and page == 1
+                    else complete_pages(brand, order, page, per_page)["tradingCards"]}
+        def prices():
+            calls = []
+            docs = target.build_documents(old, self.basis(), pages, now=lambda: NOW,
+                                          get_m7_detail=lambda cid: calls.append(cid) or detail)
+            self.assertEqual(calls, ["2"])
+            return docs["cards-prices.json"]["prices"]["2"]
+        self.assertEqual(prices()[:3], [10, "USD", "1"])
+        detail["initialMinPrices"]["listingCount"] = "0"
+        detail["initialMinPrices"]["minPrice"]["value"] = None
+        self.assertEqual(prices()[-1], "no-listings")
+        detail["initialProduct"]["productNumber"] = "pkmn-tcg-M7-060"
+        self.assertEqual(prices()[-1], "not-observed")
+
     def basis(self):
         return target.fx_basis(fx(), NOW)
 

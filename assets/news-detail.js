@@ -107,7 +107,7 @@
  function card(item,badge,prefix){
   const key=`${prefix||'news'}:${item.id||++sequence}`;entries.set(key,item);
   const src=safeUrl(item.image,true);const dday=badge?.dday&&typeof window.parseDday==='function'?window.parseDday(item.date):null;
-  return `<button type="button" class="nd-card" data-news-detail="${escape(key)}" aria-haspopup="dialog"><span class="nd-card-media">${src?`<img src="${escape(src)}" alt="" loading="lazy" onerror="this.hidden=true">`:''}</span><span class="nd-card-content">${dday?`<span class="nd-card-dday">${escape(dday.label)}</span>`:''}${item.date?`<span class="nd-card-date">${escape(item.date)}</span>`:''}<span class="nd-card-title">${escape(decoded(item.title))}</span><span class="nd-card-action">자세히 보기</span></span></button>`;
+  return `<button type="button" class="nd-card" data-news-detail="${escape(key)}" aria-haspopup="dialog"><span class="nd-card-media">${src?`<img src="${escape(src)}" alt="" loading="lazy" onerror="this.hidden=true">`:''}</span><span class="nd-card-content">${dday?`<span class="nd-card-dday${dday.days<0?' is-ended':''}">${escape(dday.label)}</span>`:''}${item.date?`<span class="nd-card-date">${escape(item.date)}</span>`:''}<span class="nd-card-title">${escape(decoded(item.title))}</span><span class="nd-card-action">자세히 보기</span></span></button>`;
  }
  document.addEventListener('click',event=>{const trigger=event.target.closest('[data-news-detail]');if(trigger)open(entries.get(trigger.dataset.newsDetail));});
  window.addEventListener('hashchange',close);window.addEventListener('popstate',close);
